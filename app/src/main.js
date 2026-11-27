@@ -324,6 +324,14 @@ async function init() {
     update();
   });
   await listen("pet-changed", () => loadPet());
+  await listen("size-changed", (e) => {
+    view.size = e.payload;
+    const root = document.documentElement.style;
+    root.setProperty("--pet-w", `${view.size}px`);
+    root.setProperty("--pet-h", `${petHeight()}px`);
+    restart();
+    layout();
+  });
   await listen("cursor", (e) => onCursor(e.payload));
   await listen("drag-move", (e) => {
     state.drag = e.payload === "left" ? "running-left" : "running-right";

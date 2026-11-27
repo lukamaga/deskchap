@@ -31,6 +31,7 @@ use tauri::{
 use tauri_plugin_autostart::ManagerExt;
 
 const PET_WINDOW: &str = "pet";
+const SIZE_WINDOW: &str = "size";
 const TRAY_ID: &str = "tamagent";
 
 fn now_ms() -> i64 {
@@ -257,7 +258,8 @@ fn update_settings(app: &AppHandle, f: impl FnOnce(&mut Settings)) {
     }
     if before.size != after.size {
         resize_window(app, before.size, after.size);
-        let _ = app.emit("pet-changed", ());
+        // Only the size: the frontend rescales without loading the sprite sheet again.
+        let _ = app.emit("size-changed", after.size);
     }
     refresh(app);
 }
@@ -382,6 +384,13 @@ fn on_menu(app: &AppHandle, id: &str) {
         }
         Some(Action::Size(n)) => {
             update_settings(app, |s| s.size = n.clamp(settings::MIN_SIZE, settings::MAX_SIZE));
+            rebuild_tray(app);
+        }
+        Some(Action::CustomSize) => {
+            // Built off the main thread: creating a window inside a menu handler can
+            // deadlock on Windows.
+            let a = app.clone();
+            std::thread::spawn(move || open_size_window(&a));
             rebuild_tray(app);
         }
         Some(Action::Show(v)) if settings::valid_show(&v) => {
@@ -617,6 +626,42 @@ fn set_hit_rects(app: AppHandle, rects: Vec<Rect>) {
     core(&app).lock().hit_rects = rects.into_iter().take(8).collect();
 }
 
+/// Shows the "Pet size" window with the slider, or brings it to the front.
+fn open_size_window(app: &AppHandle) {
+    if let Some(w) = app.get_webview_window(SIZE_WINDOW) {
+        let _ = w.show();
+        let _ = w.set_focus();
+        return;
+    }
+    let built = WebviewWindowBuilder::new(app, SIZE_WINDOW, WebviewUrl::App("size.html".into()))
+        .title("Pet size")
+        .inner_size(440.0, 96.0)
+        .resizable(false)
+        .minimizable(false)
+        .maximizable(false)
+        .always_on_top(true)
+        .center()
+        .focused(true)
+        .build();
+    match built {
+        Ok(w) => {
+            let _ = w.set_focus();
+        }
+        Err(e) => eprintln!("tamagent: cannot open the size window: {e}"),
+    }
+}
+
+#[tauri::command]
+fn get_size(app: AppHandle) -> Value {
+    let size = core(&app).lock().settings.size;
+    json!({"size": size, "min": settings::MIN_SIZE, "max": settings::MAX_SIZE, "default": settings::DEFAULT_SIZE})
+}
+
+#[tauri::command]
+fn set_size(app: AppHandle, size: u32) {
+    update_settings(&app, |s| s.size = size.clamp(settings::MIN_SIZE, settings::MAX_SIZE));
+}
+
 #[tauri::command]
 fn open_top_session(app: AppHandle) {
     spawn_open(&app, None);
@@ -744,7 +789,15 @@ pub fn run() {
         }))
         .plugin(tauri_plugin_autostart::init(tauri_plugin_autostart::MacosLauncher::LaunchAgent, None))
         .on_menu_event(|app, event| on_menu(app, event.id().as_ref()))
-        .invoke_handler(tauri::generate_handler![get_pet, get_state, set_hit_rects, open_top_session, show_menu])
+        .invoke_handler(tauri::generate_handler![
+            get_pet,
+            get_state,
+            set_hit_rects,
+            open_top_session,
+            show_menu,
+            get_size,
+            set_size
+        ])
         .setup(setup)
         .run(tauri::generate_context!())
         .expect("error while running Tamagent");

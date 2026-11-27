@@ -37,7 +37,7 @@ claude plugin validate --strict .
 - Hooks stay async, and the app never answers a hook with a decision. The pet watches Claude Code; it does not act for you.
 - `emit.sh` sends only the hook fields the app reads. Do not forward prompts, tool input or other hook data to the app.
 - No telemetry and no network access besides the release download.
-- User-facing strings live in `app/src-tauri/src/texts.rs`, in English and Russian.
+- User-facing strings live in `app/src-tauri/src/texts.rs`. The app is in English.
 - Write plain, short English in docs and comments. Do not use em or en dashes; CI fails on them.
 - Tama is drawn by `tools/make_tama.py`. Change the script and run it again instead of editing the images.
 

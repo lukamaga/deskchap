@@ -1,6 +1,6 @@
 [package]
 name = "tamagent"
-version = "0.1.0"
+version = "0.1.1"
 description = "A desktop pet for Claude Code"
 license = "MIT"
 edition = "2021"
@@ -24,7 +24,6 @@ tiny_http = "0.12"
 sysinfo = { version = "0.37", default-features = false, features = ["system"] }
 imagesize = "0.14"
 base64 = "0.22"
-sys-locale = "0.3"
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.60", features = [

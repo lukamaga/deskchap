@@ -1,6 +1,4 @@
-//! User-facing strings. Russian when the system language starts with `ru`, English otherwise.
-
-use std::sync::OnceLock;
+//! User-facing strings. The app is in English.
 
 pub struct Texts {
     pub needs_you: &'static str,
@@ -14,10 +12,12 @@ pub struct Texts {
     pub menu_pet: &'static str,
     pub menu_no_pets: &'static str,
     pub menu_size: &'static str,
+    pub size_tiny: &'static str,
     pub size_small: &'static str,
     pub size_medium: &'static str,
     pub size_large: &'static str,
     pub size_huge: &'static str,
+    pub size_custom: &'static str,
     pub menu_show: &'static str,
     pub show_with_claude: &'static str,
     pub show_always: &'static str,
@@ -39,10 +39,12 @@ pub const EN: Texts = Texts {
     menu_pet: "Pet",
     menu_no_pets: "No pets found",
     menu_size: "Size",
+    size_tiny: "Tiny",
     size_small: "Small",
     size_medium: "Medium",
     size_large: "Large",
     size_huge: "Huge",
+    size_custom: "Custom size...",
     menu_show: "Show",
     show_with_claude: "With Claude",
     show_always: "Always",
@@ -52,58 +54,7 @@ pub const EN: Texts = Texts {
     menu_quit: "Quit Tamagent",
 };
 
-pub const RU: Texts = Texts {
-    needs_you: "Ждёт тебя",
-    failed: "Ошибка",
-    done: "Готово",
-    status_busy: "Работает",
-    status_idle: "Ждёт",
-    menu_open: "Открыть сессию",
-    menu_sessions: "Сессии",
-    menu_no_sessions: "Нет сессий",
-    menu_pet: "Питомец",
-    menu_no_pets: "Питомцы не найдены",
-    menu_size: "Размер",
-    size_small: "Маленький",
-    size_medium: "Средний",
-    size_large: "Большой",
-    size_huge: "Огромный",
-    menu_show: "Показывать",
-    show_with_claude: "Вместе с Claude",
-    show_always: "Всегда",
-    menu_login: "Запускать при входе",
-    menu_hide: "Скрыть пока",
-    menu_show_pet: "Показать питомца",
-    menu_quit: "Выйти из Tamagent",
-};
-
-/// `ru`, `ru-RU`, `ru_RU.UTF-8` and so on.
-pub fn is_russian(locale: &str) -> bool {
-    locale.to_ascii_lowercase().starts_with("ru")
-}
-
-/// Texts for the current system locale, decided once per run.
+/// The texts the app shows.
 pub fn get() -> &'static Texts {
-    static PICK: OnceLock<bool> = OnceLock::new();
-    let ru = *PICK.get_or_init(|| sys_locale::get_locale().map(|l| is_russian(&l)).unwrap_or(false));
-    if ru {
-        &RU
-    } else {
-        &EN
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn russian_detection() {
-        assert!(is_russian("ru"));
-        assert!(is_russian("ru-RU"));
-        assert!(is_russian("RU_ru.UTF-8"));
-        assert!(!is_russian("en-US"));
-        assert!(!is_russian("uk-UA"));
-        assert!(!is_russian(""));
-    }
+    &EN
 }

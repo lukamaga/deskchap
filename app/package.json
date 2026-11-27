@@ -1,7 +1,7 @@
 {
   "name": "tamagent-app",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Tamagent desktop pet (Tauri 2)",
   "license": "MIT",
   "scripts": {

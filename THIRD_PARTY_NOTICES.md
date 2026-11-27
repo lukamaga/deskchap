@@ -24,7 +24,6 @@ Direct dependencies of the app (`app/src-tauri/Cargo.toml`), at the versions in 
 | [sysinfo](https://github.com/GuillaumeGomez/sysinfo) | 0.37.2 | MIT | process list: live sessions, Claude running, parent walk |
 | [imagesize](https://github.com/Roughsketch/imagesize) | 0.14.0 | MIT | sprite sheet size checks |
 | [base64](https://github.com/marshallpierce/rust-base64) | 0.22.1 | MIT OR Apache-2.0 | sprite sheet as a data URL |
-| [sys-locale](https://github.com/1Password/sys-locale) | 0.3.2 | MIT OR Apache-2.0 | English or Russian texts |
 | [serde](https://github.com/serde-rs/serde) | 1.0.229 | MIT OR Apache-2.0 | settings and JSON |
 | [serde_json](https://github.com/serde-rs/json) | 1.0.154 | MIT OR Apache-2.0 | JSON |
 | [windows-sys](https://github.com/microsoft/windows-rs) (Windows only) | 0.60.2 | MIT OR Apache-2.0 | bringing a terminal window to the front, checking for a `claude:` link handler |

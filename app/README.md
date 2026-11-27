@@ -16,7 +16,7 @@ The Tauri 2 app that draws the pet. The contract is [docs/architecture.md](../do
 | `src-tauri/src/focus.rs` | Click routing: `claude://`, `vscode://`, terminal windows. |
 | `src-tauri/src/menu.rs` | The native menu (right-click and tray). |
 | `src-tauri/src/geometry.rs` | Window size, position restore, drag tracking. |
-| `src-tauri/src/texts.rs` | English and Russian strings. |
+| `src-tauri/src/texts.rs` | User-facing strings (English). |
 
 Bundled pets come from `../pets/` and land in `pets/` inside the app resources. Tama is also built into the binary from `../pets/tama/`, so the bare Windows exe, which has no resources folder, still has a pet.
 

@@ -28,7 +28,7 @@ Change them with `/config` in Claude Code, or with `/plugin configure tamagent@t
 | Setting | Values | Default |
 |---|---|---|
 | `pet` | pet id, empty for automatic | empty |
-| `size` | pet width in pixels, 64 to 320 | 120 |
+| `size` | pet width in pixels, 48 to 320 | 120 |
 | `show` | `with-claude` or `always` | `with-claude` |
 
 The app also has the same settings in its own menu. A change in `/config` wins once; a later change in the menu stays until `/config` changes again.

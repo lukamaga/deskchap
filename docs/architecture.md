@@ -59,7 +59,7 @@ The app listens on `127.0.0.1` only (`server.rs`, built on `tiny_http`).
 
 | Method and path | Token | Body | Answer |
 |---|---|---|---|
-| `GET /health` | not needed | none | `200 {"name":"tamagent","version":"0.1.0"}` |
+| `GET /health` | not needed | none | `200 {"name":"tamagent","version":"0.1.1"}` |
 | `POST /hook` | needed | `{"hook_event_name": "Stop", "session_id": "...", "cwd": "...", "notification_type": "..."}`: the four fields `emit.sh` copies from the hook input, each only when present | `204`, empty body; `400` when the body is not JSON |
 | `POST /config` | needed | `{"pet": "tama", "size": 120, "show": "with-claude"}` | `204`; `400` when the body is not JSON |
 | `GET /state` | needed | none | `200` JSON for debugging and tests: `pet` (state, bubble, token), `petId`, `sessions`, `claudeRunning`, `visible`, `hiddenForNow`, `hitRects`, `settings` |
@@ -79,7 +79,7 @@ Refusals, checked in this order:
 
 A request with an `Origin` header, a foreign `Host` or without the right token is answered without reading its body. A request without `Host` is accepted, since browsers always send one. Requests are handled in order on one thread, except a request whose body is still on the socket (more than 1 KiB, chunked, or with `Expect`): it gets its own thread, so a client that stops sending cannot stall the others.
 
-`/config` fields are all optional. Empty strings are ignored. `size` may be a number or a numeric string; it is rounded and clamped to 64 to 320. `show` is used only when it is `with-claude` or `always`.
+`/config` fields are all optional. Empty strings are ignored. `size` may be a number or a numeric string; it is rounded and clamped to 48 to 320. `show` is used only when it is `with-claude` or `always`.
 
 The app never returns a hook decision. Hooks run with `"async": true`, so Claude Code does not read their output at all. A process that takes the port first cannot approve tools or inject text into a session. It does get the four fields the hooks send.
 
@@ -127,17 +127,17 @@ The pet shows one state for all sessions together, in this priority order:
 
 | Priority | Condition | Animation row | Bubble |
 |---|---|---|---|
-| 1 | any session `waiting` | `waiting` (loops) | "Needs you" / "Ждёт тебя" |
+| 1 | any session `waiting` | `waiting` (loops) | "Needs you" |
 | 2 | any session `busy` | `running` (loops) | none |
-| 3 | any unseen `failed` | `failed` (3 loops, then `idle`) | "Failed" / "Ошибка" |
-| 4 | any unseen `done` | `review` (3 loops, then `idle`) | "Done" / "Готово" |
+| 3 | any unseen `failed` | `failed` (3 loops, then `idle`) | "Failed" |
+| 4 | any unseen `done` | `review` (3 loops, then `idle`) | "Done" |
 | 5 | otherwise | `idle` | none |
 
 - The bubble shows the status text, a middle dot and the label of the top-ranked session in that state, for example `Done · claude-pet`.
 - When more than one session needs attention (waiting, unseen failed or unseen done), it adds `+N`, where N is the number of the others: `Needs you · api +2`.
 - The bubble stays after the 3 loops of `failed` and `review`, until the mark is cleared.
 - A new `failed` or `done` mark changes the state's `token`, so the 3 loops play again.
-- Texts are Russian when the system language starts with `ru` (read once per run with `sys-locale`), English otherwise. All strings are in `texts.rs`.
+- All texts are in English, in `texts.rs`.
 
 One-shot animations (`waving`, `jumping`, one `failed` loop) play once on top of the current state and then return to it. While the user drags the pet, it plays `running-right` or `running-left` by direction.
 
@@ -194,7 +194,7 @@ The selected pet is the configured one, else the first pet in `~/.tamagent/pets`
 
 - Transparent, no decorations, no shadow, not resizable, always on top, hidden from the taskbar and the Dock (macOS activation policy `Accessory` and `LSUIElement` in `Info.plist`), not focusable, accepts the first click. On macOS it is on every Space.
 - **Windows.** Windows gives a shown window a taskbar button again, so the app hides it again after every show. The window still shows in Alt+Tab and stays on one virtual desktop; that needs an owned or tool window, which the app does not use yet.
-- **Size.** The pet is `size` logical pixels wide (default 120, range 64 to 320) and `size x 208 / 192` high, at the bottom centre of the window. The window is `max(size, 220)` wide, so the bubble text fits, and 40 pixels taller than the pet, for the bubble. A size change keeps the pet centre in place.
+- **Size.** The pet is `size` logical pixels wide (default 120, range 48 to 320) and `size x 208 / 192` high, at the bottom centre of the window. The window is `max(size, 220)` wide, so the bubble text fits, and 40 pixels taller than the pet, for the bubble. A size change keeps the pet centre in place.
 - **Bubble.** A dark pill (`rgba(22, 22, 26, 0.86)`, white 12 px system font, padding 4 x 10) just above the visible sprite. A long label is cut with an ellipsis; the `+N` count stays visible.
 - **Click-through.** The webview reports hit rects: the union of the opaque pixels (alpha above 24) of all cells, plus 4 pixels, and the bubble. The app polls the cursor every 40 ms and makes the window ignore the mouse whenever the cursor is outside them. Clicks on empty space go to the app underneath. During a drag the window never switches to click-through.
   - The window position and scale are cached and read again after a move, a resize or a scale change, and every 2 seconds, so each poll makes one call.
@@ -231,18 +231,20 @@ Ids go into URLs only when they are 1 to 200 ASCII letters, digits, `-` or `_`. 
 
 Right-click on the pet and the tray (menu bar) icon show the same native menu (`menu.rs`). On macOS the tray icon is a template image; on Windows it is the app icon. A left click on the tray icon also opens the menu.
 
-| Item | English | Russian |
-|---|---|---|
-| Open the top-ranked session | Open session | Открыть сессию |
-| Submenu: every session as `label · status`, sorted by status, then label; click to open | Sessions | Сессии |
-| Submenu: every pet found, check mark on the current one | Pet | Питомец |
-| Submenu: Small 96, Medium 120, Large 176, Huge 240 | Size | Размер |
-| Submenu: With Claude, Always | Show | Показывать |
-| Checkbox | Launch at login | Запускать при входе |
-| Hide the pet; while hidden the item reads "Show pet" / "Показать питомца" | Hide for now | Скрыть пока |
-| | Quit Tamagent | Выйти из Tamagent |
+| Item | What it does |
+|---|---|
+| Open session | Opens the top-ranked session |
+| Sessions | Submenu: every session as `label · status`, sorted by status, then label; click to open |
+| Pet | Submenu: every pet found, check mark on the current one |
+| Size | Submenu: Tiny 64, Small 96, Medium 120, Large 176, Huge 240, then **Custom size...**, which carries the check mark and the value when the size is not a preset |
+| Show | Submenu: With Claude, Always |
+| Launch at login | Checkbox |
+| Hide for now | Hides the pet; while hidden the item reads "Show pet". A second launch of the app also shows it again |
+| Quit Tamagent | Quits |
 
-Status words in the Sessions submenu: Needs you, Failed, Done, Working, Idle (Ждёт тебя, Ошибка, Готово, Работает, Ждёт). Empty submenus show a disabled "No sessions" or "No pets found".
+Status words in the Sessions submenu: Needs you, Failed, Done, Working, Idle. Empty submenus show a disabled "No sessions" or "No pets found".
+
+**Custom size.** "Custom size..." opens a small window, `size.html` (label `size`, 440 x 96, always on top). It has a slider from 48 to 320 and Reset (120). Moving the slider calls the `set_size` command, one request at a time with the newest value, so the pet resizes while you drag. A size change emits `size-changed` with the new width; the pet window rescales without loading the sprite sheet again. The window is built off the main thread, because creating a window inside a menu handler can deadlock on Windows. Escape closes it. Its capability (`capabilities/size.json`) allows only event listening and closing itself.
 
 ## Settings
 
@@ -254,7 +256,7 @@ The plugin settings arrive with `POST /config` on every session start. The app a
 
 - `.claude-plugin/plugin.json`: name `tamagent`, display name `Tamagent`, MIT, `network.hosts` (`127.0.0.1`, `github.com`, `*.githubusercontent.com`), and `userConfig`:
   - `pet`: string, default empty (automatic);
-  - `size`: number, 64 to 320, default 120;
+  - `size`: number, 48 to 320, default 120;
   - `show`: string with `options` `with-claude` and `always`, default `with-claude`. `options` needs Claude Code 2.1.271 or later.
 - `.claude-plugin/icon.png`: 512 x 512, the app icon.
 - `hooks/hooks.json`: command hooks with `"async": true`:

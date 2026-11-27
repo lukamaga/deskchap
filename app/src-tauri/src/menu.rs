@@ -4,7 +4,7 @@ use crate::texts::Texts;
 use tauri::menu::{CheckMenuItem, IsMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::{AppHandle, Runtime};
 
-pub const SIZES: [u32; 4] = [96, 120, 176, 240];
+pub const SIZES: [u32; 5] = [64, 96, 120, 176, 240];
 
 /// Everything the menu shows. Compared between ticks to know when to rebuild the tray menu.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -27,6 +27,7 @@ pub enum Action {
     OpenSession(String),
     Pet(String),
     Size(u32),
+    CustomSize,
     Show(String),
     ToggleLogin,
     Hide,
@@ -40,6 +41,7 @@ pub fn parse_id(id: &str) -> Option<Action> {
         "login" => Action::ToggleLogin,
         "hide" => Action::Hide,
         "show-pet" => Action::ShowPet,
+        "size-custom" => Action::CustomSize,
         "quit" => Action::Quit,
         _ => {
             let (kind, rest) = id.split_once(':')?;
@@ -82,7 +84,7 @@ pub fn build<R: Runtime>(app: &AppHandle<R>, m: &MenuModel, t: &Texts) -> tauri:
     let refs: Vec<&dyn IsMenuItem<R>> = pet_items.iter().map(|i| i as &dyn IsMenuItem<R>).collect();
     let pets = Submenu::with_items(app, t.menu_pet, true, &refs)?;
 
-    let names = [t.size_small, t.size_medium, t.size_large, t.size_huge];
+    let names = [t.size_tiny, t.size_small, t.size_medium, t.size_large, t.size_huge];
     let size_items: Vec<CheckMenuItem<R>> = SIZES
         .iter()
         .zip(names)
@@ -90,7 +92,15 @@ pub fn build<R: Runtime>(app: &AppHandle<R>, m: &MenuModel, t: &Texts) -> tauri:
             CheckMenuItem::with_id(app, format!("size:{n}"), format!("{name} {n}"), true, m.size == *n, none)
         })
         .collect::<tauri::Result<_>>()?;
-    let refs: Vec<&dyn IsMenuItem<R>> = size_items.iter().map(|i| i as &dyn IsMenuItem<R>).collect();
+    // "Custom size..." opens the slider window. It carries the check mark and the
+    // value when the current size is not one of the presets.
+    let is_custom = !SIZES.contains(&m.size);
+    let custom_label = if is_custom { format!("{} ({})", t.size_custom, m.size) } else { t.size_custom.to_string() };
+    let custom = CheckMenuItem::with_id(app, "size-custom", custom_label, true, is_custom, none)?;
+    let size_sep = PredefinedMenuItem::separator(app)?;
+    let mut refs: Vec<&dyn IsMenuItem<R>> = size_items.iter().map(|i| i as &dyn IsMenuItem<R>).collect();
+    refs.push(&size_sep);
+    refs.push(&custom);
     let sizes = Submenu::with_items(app, t.menu_size, true, &refs)?;
 
     let with_claude = CheckMenuItem::with_id(
@@ -131,6 +141,7 @@ mod tests {
         assert_eq!(parse_id("pet:sprout"), Some(Action::Pet("sprout".into())));
         assert_eq!(parse_id("pet:with:colon"), Some(Action::Pet("with:colon".into())));
         assert_eq!(parse_id("size:176"), Some(Action::Size(176)));
+        assert_eq!(parse_id("size-custom"), Some(Action::CustomSize));
         assert_eq!(parse_id("show:always"), Some(Action::Show("always".into())));
         assert_eq!(parse_id("login"), Some(Action::ToggleLogin));
         assert_eq!(parse_id("hide"), Some(Action::Hide));

@@ -473,7 +473,7 @@ impl Sessions {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::texts::{EN, RU};
+    use crate::texts::EN;
     use serde_json::json;
 
     fn reg(id: &str, status: Option<Status>, updated: i64, since: Option<i64>) -> RegEntry {
@@ -692,7 +692,6 @@ mod tests {
         t.apply_hook(&hook("Stop", "a"), 5);
         let s = t.aggregate(&EN);
         assert_eq!((s.state, s.bubble.as_deref(), s.token), ("review", Some("Done \u{b7} claude-pet"), 5));
-        assert_eq!(t.aggregate(&RU).bubble.as_deref(), Some("Готово \u{b7} claude-pet"));
 
         t.apply_hook(&hook("StopFailure", "b"), 6);
         let s = t.aggregate(&EN);

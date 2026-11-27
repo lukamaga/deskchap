@@ -124,7 +124,7 @@ Run `/config` and look for the Tamagent rows:
 | Setting | Values | Default |
 |---|---|---|
 | **Pet** (`pet`) | a pet id, for example `tama`; empty picks one for you | empty |
-| **Size** (`size`) | pet width in pixels, 64 to 320 | 120 |
+| **Size** (`size`) | pet width in pixels, 48 to 320 | 120 |
 | **Show** (`show`) | `with-claude` or `always` | `with-claude` |
 
 The plugin sends the settings to the app when a session starts, so a change shows up with the next session. The pet's menu has the same settings. A change in `/config` wins once; a later change in the menu stays until you change `/config` again.
@@ -138,13 +138,13 @@ Right-click the pet, or click the Tamagent icon in the menu bar (macOS) or the s
 | **Open session** | Opens the session that needs you most, like a click on the pet. |
 | **Sessions** | Every session with its status: Needs you, Failed, Done, Working or Idle. Click one to open it. |
 | **Pet** | Every pet found, with a check mark on the current one. |
-| **Size** | Small 96, Medium 120, Large 176, Huge 240. |
+| **Size** | Tiny 64, Small 96, Medium 120, Large 176, Huge 240, or **Custom size...**: a small window with a slider from 48 to 320 and Reset. The pet resizes while you drag. |
 | **Show** | With Claude or Always. |
 | **Launch at login** | Starts Tamagent when you log in. |
 | **Hide for now** | Hides the pet until its state changes. While it is hidden, the item reads **Show pet**. |
 | **Quit Tamagent** | Quits the app. The next session start launches it again. |
 
-The menu and the bubble follow the system language: Russian when it starts with `ru`, English otherwise.
+The menu, the bubble and the size window are in English.
 
 **With Claude** (the default) shows the pet while Claude runs: the Claude desktop app or a Claude Code session in a terminal, also one installed with npm. The pet stays while the Claude app is open, even with its window closed or minimized, and hides when Claude quits. **Always** keeps it on screen.
 
@@ -211,7 +211,7 @@ To report a vulnerability, see [SECURITY.md](SECURITY.md).
 
    ```sh
    curl http://127.0.0.1:47823/health
-   # {"name":"tamagent","version":"0.1.0"}
+   # {"name":"tamagent","version":"0.1.1"}
    ```
 
    No answer: start a new Claude Code session, or start Tamagent by hand.

@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::path::Path;
 
-pub const MIN_SIZE: u32 = 64;
+pub const MIN_SIZE: u32 = 48;
 pub const MAX_SIZE: u32 = 320;
 pub const DEFAULT_SIZE: u32 = 120;
 pub const SHOW_WITH_CLAUDE: &str = "with-claude";

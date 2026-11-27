@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Pet size</title>
+    <link rel="stylesheet" href="size.css" />
+    <script src="size.js" defer></script>
+  </head>
+  <body>
+    <main>
+      <div class="text">
+        <label for="slider">Pet size</label>
+        <p>Adjust the size of your pet</p>
+      </div>
+      <div class="control">
+        <input id="slider" type="range" min="48" max="320" step="1" value="120" />
+        <output id="value" for="slider">120</output>
+      </div>
+      <button id="reset" type="button">Reset</button>
+    </main>
+  </body>
+</html>
