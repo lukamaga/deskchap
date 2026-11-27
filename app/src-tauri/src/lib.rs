@@ -777,16 +777,18 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
+/// Clears "Hide for now". Can run before setup has created the shared state.
+fn show_pet_again(app: &AppHandle) {
+    if let Some(shared) = app.try_state::<Shared>() {
+        shared.inner().lock().hidden_for_now = false;
+        refresh(app);
+    }
+}
+
 pub fn run() {
     tauri::Builder::default()
-        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
-            // A second launch shows the pet again. It can arrive before setup has
-            // created the shared state.
-            if let Some(shared) = app.try_state::<Shared>() {
-                shared.inner().lock().hidden_for_now = false;
-                refresh(app);
-            }
-        }))
+        // A second launch shows the pet again.
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| show_pet_again(app)))
         .plugin(tauri_plugin_autostart::init(tauri_plugin_autostart::MacosLauncher::LaunchAgent, None))
         .on_menu_event(|app, event| on_menu(app, event.id().as_ref()))
         .invoke_handler(tauri::generate_handler![
@@ -799,6 +801,16 @@ pub fn run() {
             set_size
         ])
         .setup(setup)
-        .run(tauri::generate_context!())
-        .expect("error while running Tamagent");
+        .build(tauri::generate_context!())
+        .expect("error while building Tamagent")
+        .run(|app, event| {
+            // macOS: opening Tamagent again from Spotlight, Finder or Launchpad while it
+            // runs sends a reopen event, not a second launch. It shows the pet too.
+            #[cfg(target_os = "macos")]
+            if let tauri::RunEvent::Reopen { .. } = event {
+                show_pet_again(app);
+            }
+            #[cfg(not(target_os = "macos"))]
+            let _ = (app, event);
+        });
 }

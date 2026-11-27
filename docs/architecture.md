@@ -239,7 +239,7 @@ Right-click on the pet and the tray (menu bar) icon show the same native menu (`
 | Size | Submenu: Tiny 64, Small 96, Medium 120, Large 176, Huge 240, then **Custom size...**, which carries the check mark and the value when the size is not a preset |
 | Show | Submenu: With Claude, Always |
 | Launch at login | Checkbox |
-| Hide for now | Hides the pet; while hidden the item reads "Show pet". A second launch of the app also shows it again |
+| Hide for now | Hides the pet; while hidden the item reads "Show pet". A second launch of the app, or on macOS a reopen (opening it again from Spotlight, Finder or Launchpad), also shows it again |
 | Quit Tamagent | Quits |
 
 Status words in the Sessions submenu: Needs you, Failed, Done, Working, Idle. Empty submenus show a disabled "No sessions" or "No pets found".

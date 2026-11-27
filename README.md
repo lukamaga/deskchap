@@ -141,7 +141,7 @@ Right-click the pet, or click the Tamagent icon in the menu bar (macOS) or the s
 | **Size** | Tiny 64, Small 96, Medium 120, Large 176, Huge 240, or **Custom size...**: a small window with a slider from 48 to 320 and Reset. The pet resizes while you drag. |
 | **Show** | With Claude or Always. |
 | **Launch at login** | Starts Tamagent when you log in. |
-| **Hide for now** | Hides the pet until its state changes. While it is hidden, the item reads **Show pet**. |
+| **Hide for now** | Hides the pet until its state changes. While it is hidden, the item reads **Show pet**. Opening Tamagent again (Spotlight, Finder or Launchpad on macOS, the Start menu on Windows) also shows it. |
 | **Quit Tamagent** | Quits the app. The next session start launches it again. |
 
 The menu, the bubble and the size window are in English.
@@ -217,7 +217,8 @@ To report a vulnerability, see [SECURITY.md](SECURITY.md).
    No answer: start a new Claude Code session, or start Tamagent by hand.
 2. Check the Claude Code version with `claude --version`. You need 2.1.271 or later.
 3. With **Show** set to With Claude, the pet hides while Claude is not running. Choose **Show** > **Always** from the menu bar or tray icon to test.
-4. If you chose **Hide for now**, choose **Show pet** from the menu bar or tray icon.
+4. If you chose **Hide for now**, choose **Show pet** from the menu bar or tray icon, or open Tamagent again from Spotlight (macOS) or the Start menu (Windows).
+5. On a MacBook with a notch, macOS hides menu bar icons that do not fit next to the notch, so the Tamagent icon can be out of sight. Open Tamagent from Spotlight to show the pet, and right-click the pet for the full menu.
 5. On Windows, Claude Code must run hooks with Git Bash (Git for Windows). Without it, the hooks fail without an error, and the pet gets no events.
 6. The plugin tries a download at most once an hour. To try again sooner, delete the file `last-download-attempt` in the plugin's data folder under `~/.claude/plugins/data/`.
 7. This shows the sessions the app sees and the state it picked. Without the token header it answers 401.
