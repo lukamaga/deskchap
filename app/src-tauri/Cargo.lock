@@ -3783,7 +3783,7 @@ dependencies = [
 
 [[package]]
 name = "tamagent"
-version = "0.1.2"
+version = "0.2.0"
 dependencies = [
  "arboard",
  "base64 0.22.1",

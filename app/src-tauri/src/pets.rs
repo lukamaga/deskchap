@@ -24,7 +24,7 @@ struct Builtin {
     sheet: &'static [u8],
 }
 
-const BUILTINS: [Builtin; 4] = [
+const BUILTINS: [Builtin; 5] = [
     Builtin {
         id: "tama",
         json: include_str!("../../../pets/tama/pet.json"),
@@ -44,6 +44,11 @@ const BUILTINS: [Builtin; 4] = [
         id: "byte",
         json: include_str!("../../../pets/byte/pet.json"),
         sheet: include_bytes!("../../../pets/byte/spritesheet.webp"),
+    },
+    Builtin {
+        id: "misha",
+        json: include_str!("../../../pets/misha/pet.json"),
+        sheet: include_bytes!("../../../pets/misha/spritesheet.webp"),
     },
 ];
 
@@ -358,7 +363,7 @@ mod tests {
         let mut pets = Vec::new();
         add_builtin(&mut pets);
         let ids: Vec<&str> = pets.iter().map(|p| p.id.as_str()).collect();
-        assert_eq!(ids, ["tama", "pip", "puff", "byte"]);
+        assert_eq!(ids, ["tama", "pip", "puff", "byte", "misha"]);
         for p in &pets {
             assert_eq!(
                 (p.version, p.rows, p.source, p.builtin, p.pixel_art),
@@ -371,7 +376,7 @@ mod tests {
         assert_eq!(select(&pets, "").unwrap().id, "tama", "Tama stays the default");
 
         add_builtin(&mut pets);
-        assert_eq!(pets.len(), 4, "only pets no folder had");
+        assert_eq!(pets.len(), 5, "only pets no folder had");
         let mut with_folder_pip = vec![PetInfo { builtin: false, ..pets[1].clone() }];
         add_builtin(&mut with_folder_pip);
         assert_eq!(with_folder_pip.iter().filter(|p| p.id == "pip").count(), 1);

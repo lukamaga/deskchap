@@ -1,4 +1,5 @@
-// The compose window: pick a session, write or dictate, send. Rust delivers the text.
+// The compose window: pick a session, write or dictate, send. Rust delivers the text
+// and sizes the window to the panel.
 "use strict";
 
 const { invoke } = window.__TAURI__.core;
@@ -6,26 +7,31 @@ const { listen } = window.__TAURI__.event;
 const appWindow = window.__TAURI__.window.getCurrentWindow();
 
 const MAX_LINES = 4;
-const LINE_PX = 18;
-const PAD_PX = 4; // the text field's padding, top and bottom together
+const LINE_PX = 20;
+const PAD_PX = 8; // the text field's padding, top and bottom together
 const DICTATE_DELAY_MS = 120; // lets a window that just opened take the keyboard first
 
 const panelEl = document.getElementById("panel");
 const targetEl = document.getElementById("target");
+const letterEl = targetEl.querySelector(".letter");
+const listEl = document.getElementById("list");
 const textEl = document.getElementById("text");
 const noteEl = document.getElementById("note");
 const micEl = document.getElementById("mic");
 const sendEl = document.getElementById("send");
 
+let targets = [];
+let target = null; // the chosen entry of `targets`
+let active = -1; // the highlighted list row
 let sending = false;
 
 function close() {
   appWindow.close().catch(() => {});
 }
 
-function showNote(text, error) {
+function showNote(text) {
   noteEl.textContent = text || "";
-  noteEl.classList.toggle("error", !!error);
+  noteEl.hidden = !text;
 }
 
 /** Grows the text field with its text up to 4 lines; then it scrolls. */
@@ -40,28 +46,115 @@ function grow() {
 function changed() {
   grow();
   sendEl.disabled = sending || !textEl.value.trim();
-  if (noteEl.classList.contains("error")) showNote("");
+  if (!noteEl.hidden) showNote("");
 }
 
-/** Makes the select as wide as the chosen name, so the chevron sits right after it. */
-function fitTarget() {
-  const ctx = (fitTarget.ctx ||= document.createElement("canvas").getContext("2d"));
-  const cs = getComputedStyle(targetEl);
-  ctx.font = `${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`;
-  const pad = parseFloat(cs.paddingLeft) + parseFloat(cs.paddingRight);
-  targetEl.style.width = `${Math.ceil(ctx.measureText(targetEl.selectedOptions[0]?.text || "").width + pad)}px`;
+/** "Message <label>", cut with an ellipsis to fit the field. */
+function placeholder(label) {
+  const ctx = (placeholder.ctx ||= document.createElement("canvas").getContext("2d"));
+  const cs = getComputedStyle(textEl);
+  ctx.font = `${cs.fontSize} ${cs.fontFamily}`;
+  const room = textEl.clientWidth - 4;
+  let text = `Message ${label}`;
+  if (ctx.measureText(text).width > room) {
+    while (text.length > 9 && ctx.measureText(`${text}…`).width > room) text = text.slice(0, -1);
+    text = `${text.trimEnd()}…`;
+  }
+  return text;
+}
+
+function choose(t) {
+  target = t;
+  const isNew = t.kind === "new";
+  targetEl.classList.toggle("new", isNew);
+  targetEl.dataset.kind = t.kind;
+  letterEl.textContent = isNew ? "" : [...t.label.trim()][0]?.toUpperCase() || "C";
+  const name = isNew ? t.label : `${t.label} · ${t.status}`;
+  targetEl.setAttribute("aria-label", `Send to ${name}`);
+  targetEl.title = `Send to ${name}`;
+  textEl.placeholder = placeholder(isNew ? "Claude" : t.label);
 }
 
 /** Sessions ranked like a click, then "New session". Keeps the current choice. */
 async function loadTargets() {
-  const keep = targetEl.value;
   const list = await invoke("compose_targets").catch(() => []);
-  targetEl.replaceChildren(
-    ...list.map((t) => new Option(t.status ? `${t.label} · ${t.status}` : t.label, t.id)),
-  );
-  if (list.some((t) => t.id === keep)) targetEl.value = keep;
-  fitTarget();
+  targets = list.length ? list : [{ id: "new", label: "New session", status: "", kind: "new" }];
+  choose(targets.find((t) => t.id === target?.id) || targets[0]);
+  if (!listEl.hidden) fillList();
 }
+
+// ---- Target list ------------------------------------------------------------
+
+function fillList() {
+  listEl.replaceChildren(
+    ...targets.map((t, i) => {
+      const row = document.createElement("button");
+      row.type = "button";
+      row.tabIndex = -1;
+      row.className = "item";
+      row.setAttribute("role", "option");
+      row.setAttribute("aria-selected", String(t.id === target?.id));
+      row.dataset.kind = t.kind;
+      if (t.kind === "new") {
+        row.innerHTML = '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 4v12M4 10h12" /></svg>';
+      } else {
+        row.append(Object.assign(document.createElement("span"), { className: "dot" }));
+      }
+      row.append(Object.assign(document.createElement("span"), { className: "name", textContent: t.label }));
+      if (t.status) row.append(Object.assign(document.createElement("span"), { className: "status", textContent: t.status }));
+      row.addEventListener("mousedown", (e) => e.preventDefault()); // keep the text field focused
+      row.addEventListener("mousemove", () => highlight(i));
+      row.addEventListener("click", () => pick(i));
+      return row;
+    }),
+  );
+  highlight(Math.max(0, targets.indexOf(target)));
+}
+
+function highlight(i) {
+  active = i;
+  [...listEl.children].forEach((row, j) => row.classList.toggle("active", j === i));
+  // Scroll the list only: scrollIntoView could also scroll the page while the
+  // window is still shorter than the panel.
+  const row = listEl.children[i];
+  if (!row) return;
+  const r = row.getBoundingClientRect();
+  const l = listEl.getBoundingClientRect();
+  if (r.top < l.top) listEl.scrollTop -= l.top - r.top;
+  else if (r.bottom > l.bottom) listEl.scrollTop += r.bottom - l.bottom;
+}
+
+function openList() {
+  listEl.hidden = false;
+  fillList();
+  targetEl.setAttribute("aria-expanded", "true");
+}
+
+function closeList() {
+  listEl.hidden = true;
+  targetEl.setAttribute("aria-expanded", "false");
+}
+
+function pick(i) {
+  if (targets[i]) choose(targets[i]);
+  closeList();
+  textEl.focus();
+}
+
+/** Arrow keys, Enter and Escape while the list is open. True when handled. */
+function listKey(e) {
+  if (listEl.hidden) return false;
+  const n = targets.length;
+  if (e.key === "ArrowDown") highlight((active + 1) % n);
+  else if (e.key === "ArrowUp") highlight((active - 1 + n) % n);
+  else if (e.key === "Enter") pick(active);
+  else if (e.key === "Escape") closeList();
+  else return false;
+  e.preventDefault();
+  return true;
+}
+
+// ---- Send and dictate -------------------------------------------------------
 
 async function dictate() {
   textEl.focus();
@@ -71,26 +164,27 @@ async function dictate() {
 
 async function send() {
   const text = textEl.value.trim();
-  if (sending || !text) {
+  if (sending || !text || !target) {
     textEl.focus();
     return;
   }
   sending = true;
   sendEl.disabled = true;
   try {
-    await invoke("compose_send", { target: targetEl.value, text });
+    await invoke("compose_send", { target: target.id, text });
     close();
   } catch (e) {
     sending = false;
     changed();
-    showNote(String(e), true);
+    showNote(String(e));
     textEl.focus();
   }
 }
 
-/** Options from Rust: `dictate` starts dictation, `above` puts the panel at the bottom. */
+/** Options from Rust: `dictate` starts dictation, `above` keeps the bottom edge in place. */
 function open(options) {
   document.body.classList.toggle("above", !!options.above);
+  closeList();
   loadTargets();
   textEl.focus();
   if (options.dictate) dictate();
@@ -102,22 +196,21 @@ panelEl.addEventListener("submit", (e) => {
 });
 
 textEl.addEventListener("input", changed);
-targetEl.addEventListener("change", fitTarget);
 
-textEl.addEventListener("keydown", (e) => {
-  // Enter sends, Shift+Enter adds a line; Enter that ends an input method composition does neither.
-  if (e.key === "Enter" && !e.shiftKey && !e.isComposing && e.keyCode !== 229) {
+document.addEventListener("keydown", (e) => {
+  if (e.isComposing || e.keyCode === 229) return; // an input method is busy with this key
+  if (listKey(e)) return;
+  if (e.key === "Escape") close();
+  // Enter sends, Shift+Enter adds a line.
+  if (e.key === "Enter" && !e.shiftKey && e.target === textEl) {
     e.preventDefault();
     send();
   }
 });
 
-document.addEventListener("keydown", (e) => {
-  if (e.key === "Escape" && !e.isComposing) close();
-});
-
-// Keep the text field focused, so dictation types into it.
-micEl.addEventListener("mousedown", (e) => e.preventDefault());
+// The buttons keep the text field focused, so dictation types into it.
+for (const b of [targetEl, micEl]) b.addEventListener("mousedown", (e) => e.preventDefault());
+targetEl.addEventListener("click", () => (listEl.hidden ? openList() : closeList()));
 micEl.addEventListener("click", dictate);
 
 // Clicked somewhere else with nothing written: go away.
@@ -126,6 +219,15 @@ window.addEventListener("blur", () => {
     if (!document.hasFocus() && !textEl.value.trim()) close();
   }, 150);
 });
+
+// The window is as tall as the panel: Rust keeps the edge next to the pet in place.
+let fitted = 0;
+new ResizeObserver(() => {
+  const h = Math.ceil(panelEl.getBoundingClientRect().height);
+  if (h === fitted) return;
+  fitted = h;
+  invoke("compose_fit", { height: h }).catch(() => {});
+}).observe(panelEl);
 
 async function init() {
   changed();

@@ -7,7 +7,7 @@ Tamagent has two parts that ship from one repository:
 | **Claude Code plugin** | `plugin/` | Installs with `claude plugin install`. Sends Claude Code hook events to the app, starts the app when a session starts, downloads it on first use, and passes the plugin settings (`/config`) to it. |
 | **Desktop app** | `app/` | A small Tauri 2 app for macOS and Windows. Draws the pet in a transparent, always-on-top window, watches Claude Code sessions, and opens the right session on click. |
 
-The repository root is also a Claude Code plugin marketplace (`.claude-plugin/marketplace.json`). The pets that ship with Tamagent live in `pets/` (`tama`, the default, plus `pip`, `puff` and `byte`). They are bundled with the app and also built into the binary. The plugin script tests live in `tests/plugin/`, outside the plugin, so they are not copied into every install.
+The repository root is also a Claude Code plugin marketplace (`.claude-plugin/marketplace.json`). The pets that ship with Tamagent live in `pets/` (`tama`, the default, plus `pip`, `puff`, `byte` and `misha`). They are bundled with the app and also built into the binary. The plugin script tests live in `tests/plugin/`, outside the plugin, so they are not copied into every install.
 
 This document describes the code as it is. When the code and this file disagree, fix one of them.
 
@@ -61,7 +61,7 @@ The app listens on `127.0.0.1` only (`server.rs`, built on `tiny_http`).
 
 | Method and path | Token | Body | Answer |
 |---|---|---|---|
-| `GET /health` | not needed | none | `200 {"name":"tamagent","version":"0.1.2"}` |
+| `GET /health` | not needed | none | `200 {"name":"tamagent","version":"0.2.0"}` |
 | `POST /hook` | needed | `{"hook_event_name": "Stop", "session_id": "...", "cwd": "...", "notification_type": "..."}`: the four fields `emit.sh` copies from the hook input, each only when present | `204`, empty body; `400` when the body is not JSON |
 | `POST /config` | needed | `{"pet": "tama", "size": 120, "show": "with-claude"}` | `204`; `400` when the body is not JSON |
 | `GET /state` | needed | none | `200` JSON for debugging and tests: `pet` (state, bubble, token), `petId`, `sessions`, `claudeRunning`, `visible`, `hiddenForNow`, `hitRects`, `settings` |
@@ -92,7 +92,7 @@ The app never returns a hook decision. Hooks run with `"async": true`, so Claude
 
 The app builds its session table (`sessions.rs`) from two sources.
 
-1. **Session registry.** Claude Code writes `~/.claude/sessions/<pid>.json` for every live session. A thread reads the `*.json` files every second and never opens the `*.key` files. Files larger than 256 KiB are skipped.
+1. **Session registry.** Claude Code writes `~/.claude/sessions/<pid>.json` for every live session. A thread lists the folder every second and never opens the `*.key` files. It parses a `*.json` file again only when its modification time or size changed since the last read, or when the last read came less than 2 seconds after that modification time (a file system with coarse times can hide a quick rewrite that keeps both). Files larger than 256 KiB are skipped. The pid checks below run on every read.
    - Fields used: `pid`, `sessionId`, `cwd`, `kind`, `entrypoint` (`cli`, `claude-desktop`, `claude-vscode`, `sdk-*`), `hostSessionId` (`local_...` for the desktop app), `name`, `status` (`busy`, `idle`, `waiting`), `updatedAt`, `statusUpdatedAt`, `startedAt`.
    - Skipped: files without `sessionId`.
    - Ignored: a `kind` other than `interactive`, or an `entrypoint` that starts with `sdk` (`claude -p`, background and SDK sessions). The pet does not show these sessions, and hook events with their `session_id` are dropped. The set of ignored ids is replaced on every read.
@@ -146,6 +146,8 @@ The pet shows one state for all sessions together, in this priority order:
 
 One-shot animations (`waving`, `jumping`, one `failed` loop) play once on top of the current state and then return to it. While the user drags the pet, it plays `running-right` or `running-left` by direction.
 
+While the pet window is hidden (the app sends `pet-visible` with `false`, or the page reports `visibilitychange` to hidden), the page stops its animation timer. On show it starts the current animation again from its first frame. `get_state` also says whether the window is visible, for a page that loads while it is hidden.
+
 **Reduced motion.** When the system asks for reduced motion (`prefers-reduced-motion` in the webview, and on macOS also `defaults read com.apple.universalaccess reduceMotion`, checked every 30 seconds), each animation holds its first frame for the length of one loop, drag animations are off, and, when the webview reports `prefers-reduced-motion`, the bubble appears without its slide-in.
 
 ## Pets
@@ -187,27 +189,41 @@ Pets are searched in this order, and the first folder with a given `id` wins. In
 1. `~/.tamagent/pets/<id>/`
 2. `~/.codex/pets/<id>/` (pets made with Create pet in Codex)
 3. pets bundled with the app: the repository's `pets/` folder, copied to `pets/` in the app resources (`tauri.conf.json`, `bundle.resources`). Today that is `tama`, the default pet.
-4. The four shipped pets built into the binary (`pets.rs`, `include_bytes!` of `pets/tama`, `pets/pip`, `pets/puff` and `pets/byte`). Each is added only when no folder has a pet with its id, for example for the bare Windows exe that the plugin downloads, which has no `pets` folder beside it.
+4. The five shipped pets built into the binary (`pets.rs`, `include_bytes!` of `pets/tama`, `pets/pip`, `pets/puff`, `pets/byte` and `pets/misha`). Each is added only when no folder has a pet with its id, for example for the bare Windows exe that the plugin downloads, which has no `pets` folder beside it.
 
 The folders are scanned again every 15 seconds. A pet that fails to load is skipped, and the reason is printed once on stderr (`tamagent: skipping pet ...`).
 
 The selected pet is the configured one, else the first pet in `~/.tamagent/pets`, else the first in `~/.codex/pets`, else `tama`, else the first pet found. Because of the built-in Tama there is always a pet; only if it failed to load would the window stay hidden.
 
-**Look directions.** With a version 2 pet, the app reads the global cursor position every 40 ms. Only while the pet state is `idle`, it sends the position to the webview, at most every 100 ms and only when it moved. So the pet does not look around while a Done or Failed bubble shows, also after the 3 loops. The webview then picks a look cell. Inside a dead zone with a radius of 0.6 x the pet width around the pet centre it shows `idle`. Outside, it shows look cell `round(angle / 22.5) mod 16`, where `angle = atan2(dx, -dy)` in degrees from up, clockwise; cells 0 to 7 are row 9 and 8 to 15 are row 10. After 1.2 s without cursor movement it goes back to `idle`.
+**Look directions.** With a version 2 pet, the app uses the cursor position from the cursor poll (see Window). Only while the pet state is `idle`, it sends the position to the webview, at most every 100 ms and only when it moved. So the pet does not look around while a Done or Failed bubble shows, also after the 3 loops. The webview then picks a look cell. Inside a dead zone with a radius of 0.6 x the pet width around the pet centre it shows `idle`. Outside, it shows look cell `round(angle / 22.5) mod 16`, where `angle = atan2(dx, -dy)` in degrees from up, clockwise; cells 0 to 7 are row 9 and 8 to 15 are row 10. After 1.2 s without cursor movement it goes back to `idle`.
 
 ## Window
 
 - Transparent, no decorations, no shadow, not resizable, always on top, hidden from the taskbar and the Dock (macOS activation policy `Accessory` and `LSUIElement` in `Info.plist`), not focusable, accepts the first click. On macOS it is on every Space.
 - **Windows.** Windows gives a shown window a taskbar button again, so the app hides it again after every show. The window still shows in Alt+Tab and stays on one virtual desktop; that needs an owned or tool window, which the app does not use yet.
-- **Size.** The pet is `size` logical pixels wide (default 120, range 48 to 320) and `size x 208 / 192` high, centred in the window. The window is `max(size, 220)` wide, so the bubble text fits, 40 pixels taller than the pet above it, for the bubble, and 36 pixels taller below it, for the hover bar. A size change keeps the pet centre in place.
+- **Size.** The pet is `size` logical pixels wide (default 120, range 48 to 320) and `size x 208 / 192` high, centred in the window. The window is `max(size, 220)` wide, so the bubble text fits, 40 pixels taller than the pet above it, for the bubble, and 52 pixels taller below it, for the hover pill, its gap and its shadow. A size change keeps the pet centre in place.
 - **Bubble.** A dark pill (`rgba(22, 22, 26, 0.86)`, white 12 px system font, padding 4 x 10) just above the visible sprite. A long label is cut with an ellipsis; the `+N` count stays visible.
-- **Click-through.** The webview reports hit rects: the union of the opaque pixels (alpha above 24) of all cells, plus 4 pixels, and the bubble. The app polls the cursor every 40 ms and makes the window ignore the mouse whenever the cursor is outside them. Clicks on empty space go to the app underneath. During a drag the window never switches to click-through.
-  - The window position and scale are cached and read again after a move, a resize or a scale change, and every 2 seconds, so each poll makes one call.
-  - On macOS the cursor position comes in the primary display's scale and the window position in the window's own scale. The hit test divides each by its own scale, so it also works with displays of different scale. On Windows both are physical pixels.
+- **Click-through.** The webview reports hit rects: the union of the opaque pixels (alpha above 24) of all cells, plus 4 pixels, and the bubble. The app polls the cursor every 40 ms while it is within 150 logical pixels of the window, during a drag and while the compose window is open, else every 100 ms, and makes the window ignore the mouse whenever the cursor is outside them. Clicks on empty space go to the app underneath. During a drag the window never switches to click-through.
+  - The cursor position comes straight from the system (`CGEventGetLocation` on macOS, `GetCursorPos` on Windows), not through the main thread. The window position and scale are cached and read again after a move, a resize or a scale change, and every 2 seconds. Click-through is set and the `hover` and `cursor` events are sent only when they change, so a poll where nothing changed does not wake the main thread.
+  - On macOS the cursor comes in points and the window position in points times the window's own scale. The hit test divides the window position by that scale, so it also works with displays of different scale. On Windows both are physical pixels, divided by the window's scale.
 - **Drag.** Press and move more than 4 pixels to drag with the system window drag. Without movement, the press is a click. A drag ends when the window has not moved for 350 ms; then the position is saved. Moves the app makes itself are ignored for 500 ms.
-- **Position.** Saved as the pet centre in physical screen pixels, restored on start. If the saved point is outside every connected display, the pet goes to the bottom right corner of the primary display's work area: the window's right and bottom edges, not just the pet, 16 logical pixels from the edges, so a wide bubble and the bar are not cut off. When the restored window's bottom edge is below the work area of the display that holds the centre, the pet moves up until it is inside, so the bar is not under the Dock or taskbar (for example a pet saved before the bar existed). The saved position is not changed. With displays of different scale, the restored position can land on another display; the pet stays visible.
-- **Visibility.** Checked every 2 seconds. With `show = "with-claude"` (default) the pet is visible while any process named `claude` or `Claude` (`claude.exe` on Windows, any case) runs, or while the registry lists a live session. The second rule covers a CLI installed with npm, which runs as `node`. Closing the Claude window keeps the desktop app running, so the pet stays until Claude quits. With `show = "always"` it is always visible. "Hide for now" hides it in both modes until the pet state changes, until "Show pet" in the menu, or until the app is launched again.
+- **Position.** Saved as the pet centre in physical screen pixels, restored on start. If the saved point is outside every connected display, the pet goes to the bottom right corner of the primary display's work area: the window's right and bottom edges, not just the pet, 16 logical pixels from the edges, so a wide bubble and the pill are not cut off. When the restored window's bottom edge is below the work area of the display that holds the centre, the pet moves up until it is inside, so the pill is not under the Dock or taskbar (for example a pet saved before the window grew for the pill). The saved position is not changed. With displays of different scale, the restored position can land on another display; the pet stays visible.
+- **Visibility.** Checked every 2 seconds. While Claude runs, the app remembers the pids of the Claude processes and checks only those; when one exited or is no longer Claude (Claude restarted with a new pid), it scans every process again. While none runs, it scans every process on each check when that decides the show rule (`with-claude` and no live registry session), so a Claude that starts shows the pet within 2 seconds, else every 20 seconds. With `show = "with-claude"` (default) the pet is visible while any process named `claude` or `Claude` (`claude.exe` on Windows, any case) runs, or while the registry lists a live session. The second rule covers a CLI installed with npm, which runs as `node`. Closing the Claude window keeps the desktop app running, so the pet stays until Claude quits. With `show = "always"` it is always visible. "Hide for now" hides it in both modes until the pet state changes, until "Show pet" in the menu, or until the app is launched again.
 - **Single instance.** A second launch does not start a second app; it shows the pet again.
+
+## Polling
+
+What the app does in the background. With the pet visible and idle and the cursor away from it, an M3 MacBook Pro measured about 1.3 percent of one core for the app and 1.0 percent for its WebContent process. Most of that is WebKit drawing the idle animation, 5 to 6 frames a second; with a still pet the app uses about 0.4 percent. A CSS or Web Animations sprite animation costs the app less, but the window server then redraws at the display rate, which costs far more.
+
+| Work | How often |
+|---|---|
+| Cursor poll (`cursor.rs`) | 40 ms near the pet (150 logical pixels), during a drag and while the compose window is open, else 100 ms. Calls the main thread only when something changed. |
+| Window position and scale for the poll | after a move, a resize or a scale change, and every 2 s |
+| Session registry | every second: list the folder, parse only changed files, check the pids |
+| Claude processes | every 2 s for the remembered pids; all processes when one exited, and every 2 s while none runs and the pet waits for Claude (else every 20 s) |
+| Reduced motion (macOS `defaults read`) | every 30 s |
+| Pet folders | every 15 s |
+| Pet animation | one timer per frame, stopped while the window is hidden |
 
 ## Click: open the right session
 
@@ -234,21 +250,24 @@ Ids go into URLs only when they are 1 to 200 ASCII letters, digits, `-` or `_`. 
 
 ## Compose and voice
 
-Under the pet there is a small bar with three icons, like the Codex pet: **Write**, **Speak** and **Menu**. It shows while the cursor is over the pet or the bar, and fades out 1.5 seconds after the cursor leaves. It hides during a drag. The bar is part of the pet window: the window is 36 logical pixels taller for it, and the bar's rectangle, from the bottom of the pet's rectangle, is one of the hit rectangles while it shows. The webview may not see the mouse while the window is not focused, so the cursor poll sends the cursor position (`hover` event) while it is over a hit rectangle, and `null` once when it leaves.
+Under the pet there is a small dark pill with two icons, like the Codex pet: **Write** (a pencil in a square) and **Speak** (a waveform), with a thin divider between them. The menu is not in the pill; it stays on right-click and on the tray icon. The pill is 36 logical pixels high, near-black at 90 percent with a hairline border, and sits centred 2 pixels under the pet's rectangle (the opaque pixels plus 4). It shows while the cursor is over the pet or the pill, with a 120 ms fade and a 2 pixel rise, and fades out 1.2 seconds after the cursor leaves. It hides during a drag and while the compose window is open. The pill is part of the pet window: the window is 52 logical pixels taller for it, and the pill's rectangle, from the bottom of the pet's rectangle, is one of the hit rectangles while it shows. The webview may not see the mouse while the window is not focused, so the cursor poll sends the cursor position (`hover` event) while it is over a hit rectangle, and `null` once when it leaves.
 
 | Icon | Action |
 |---|---|
 | Write (pencil) | Opens the compose window with the text field focused. |
-| Speak (microphone) | Opens the compose window and starts the system dictation into its text field: on macOS the built-in Dictation (`startDictation:` sent to the key window's first responder), on Windows voice typing (Win+H), sent only while the compose window is the foreground window, since Win+H types into whatever window has the keyboard. Both are free and part of the system. |
-| Menu (chevron) | The same native menu as a right-click. |
+| Speak (waveform) | Opens the compose window and starts the system dictation into its text field: on macOS the built-in Dictation (`startDictation:` sent to the key window's first responder), on Windows voice typing (Win+H), sent only while the compose window is the foreground window, since Win+H types into whatever window has the keyboard. Both are free and part of the system. |
 
-**Compose window.** A small window (label `compose`, 380 x 120 logical pixels, transparent, no decorations, always on top, focusable) placed just under the pet and its bar, or above the pet when there is no room below, inside the work area of the pet's display. It is built off the main thread, like the size window. An open window is moved with a logical position on macOS, because tao converts a physical one with the window's own scale, and with physical pixels on Windows. Its capability (`capabilities/compose.json`) allows only event listening and closing itself. It has:
+**Compose window.** A borderless, transparent window (label `compose`, always on top, focusable) as big as its panel plus 8 logical pixels around it for the shadow. The pet window sends the top of the pill and the top of the pet with `open_compose`, and the panel's top goes where the pill was, so the pill seems to widen into the panel. When the panel with 4 lines would not fit below inside the work area of the pet's display, the panel goes above the pet instead, its bottom 6 pixels above the pet. The panel is 320 logical pixels wide, less when the work area is narrower, centred on the pet. Whenever the panel's height changes, the page calls `compose_fit(height)`, and the app resizes the window and keeps the edge next to the pet in place: the top below the pet, the bottom above it, always inside the work area. The app emits `compose` to the pet window, `true` when the window opens and `false` when it closes, so the pill stays hidden meanwhile. The window is built off the main thread, like the size window. It is moved with a logical position on macOS, because tao converts a physical one with the window's own scale, and with physical pixels on Windows. Its capability (`capabilities/compose.json`) allows only event listening and closing itself.
 
-- a **target** line: `To: <session label>` with a native-looking select of every session (label and status) plus **New session**. The default target is the top-ranked session, the one a click would open;
-- a text field that grows to 4 lines; Enter sends, Shift+Enter adds a line, Escape closes;
-- a Send button and a small microphone button that starts dictation again (`start_dictation`, which focuses the window first).
+The panel is one dark pill in the style of the hover pill, with no header:
 
-The window closes after a send, on Escape, and when it loses focus while the text field is empty.
+- a round **target chip** on the left: the first letter of the target session and a dot coloured by its status (needs you, failed, done, working, idle), or `+` for a new session. A click opens a compact list inside the window, which grows to fit it: every session with a status dot, its label and its status word, plus **New session**. Arrow keys and Enter pick, Escape closes the list. The default target is the top-ranked session, the one a click would open;
+- a text field that grows to 4 lines, with the placeholder `Message <label>`, or `Message Claude` for a new session. Enter sends, Shift+Enter adds a line, Escape closes;
+- a waveform button that starts dictation again (`start_dictation`, which focuses the window first), and a round Send button with an up arrow in the coral accent (`#e07a5f`), dim until there is text.
+
+An error shows as one small line under the field. The window closes after a send, on Escape, and when it loses focus while the text field is empty.
+
+**Keyboard back (macOS).** When the window opens, and again whenever it gets the keyboard (a window left open with text while the user worked elsewhere), the app remembers the frontmost app; when Tamagent is already frontmost, it takes the app that owns the menu bar, which an accessory app does not take. When the window closes and Tamagent is still the active app, that app is activated again, so the keyboard goes back where it was. A click into another app closes the window too, and then that app keeps the keyboard. After a send that opens another app (the clipboard fallback or a new session) nothing is activated. Windows gives the keyboard back by itself.
 
 **Delivery.** The text goes to the target session as a normal prompt, typed by you:
 
@@ -260,7 +279,7 @@ The text is trimmed; an empty text or one longer than 20000 characters is refuse
 
 After a send the bubble shows `Sent · <label>` for 3 seconds; the `Copied` bubbles also stay 3 seconds. All texts are in `texts.rs`.
 
-Tauri commands: `open_compose(dictate)`, `compose_targets` (the sessions ranked like a click, each with `id`, `label` and `status`, then `{"id":"new"}`), `compose_send(target, text)` and `start_dictation`.
+Tauri commands: `open_compose(dictate, place)`, `compose_fit(height)`, `compose_targets` (the sessions ranked like a click, each with `id`, `label`, `status` and `kind`: `waiting`, `failed`, `done`, `busy` or `idle`, then `{"id":"new","kind":"new"}`), `compose_send(target, text)` and `start_dictation`.
 
 ## Menu
 

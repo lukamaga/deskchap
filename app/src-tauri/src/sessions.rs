@@ -6,7 +6,8 @@ use crate::texts::Texts;
 use serde::Serialize;
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime};
 
 /// `done` and `failed` are forgotten after this long.
 pub const MARK_TTL_MS: i64 = 30 * 60 * 1000;
@@ -200,26 +201,56 @@ pub fn parse_registry_entry(text: &str) -> Option<RegEntry> {
     })
 }
 
-/// Reads every `*.json` in the registry folder. Never opens `*.key` files.
-pub fn read_registry_dir(dir: &Path) -> Vec<RegEntry> {
-    let Ok(rd) = std::fs::read_dir(dir) else { return Vec::new() };
-    let mut out = Vec::new();
-    for entry in rd.flatten() {
-        let path = entry.path();
-        if path.extension().and_then(|e| e.to_str()) != Some("json") {
-            continue;
-        }
-        let Ok(meta) = entry.metadata() else { continue };
-        if !meta.is_file() || meta.len() > MAX_REGISTRY_FILE {
-            continue;
-        }
-        if let Ok(text) = std::fs::read_to_string(&path) {
-            if let Some(e) = parse_registry_entry(&text) {
-                out.push(e);
+/// A file read this long after its modification time saw every write with that
+/// time, also on a file system that keeps times in whole seconds (or 2 s on FAT).
+const REGISTRY_SETTLED: Duration = Duration::from_secs(2);
+
+/// Reads the registry folder and parses a file again only when its modification
+/// time or size changed. A cached entry counts only when it was read at least
+/// 2 seconds after that time, so a quick rewrite that kept both is read too.
+#[derive(Default)]
+pub struct RegistryReader {
+    /// Per file: modification time, size, when it was read, and the entry.
+    files: HashMap<PathBuf, (SystemTime, u64, SystemTime, Option<RegEntry>)>,
+}
+
+impl RegistryReader {
+    /// Every `*.json` in the folder. Never opens `*.key` files.
+    pub fn read(&mut self, dir: &Path) -> Vec<RegEntry> {
+        self.read_at(dir, SystemTime::now())
+    }
+
+    fn read_at(&mut self, dir: &Path, now: SystemTime) -> Vec<RegEntry> {
+        let mut files = HashMap::new();
+        let mut out = Vec::new();
+        for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+            let path = entry.path();
+            if path.extension().and_then(|e| e.to_str()) != Some("json") {
+                continue;
+            }
+            let Ok(meta) = entry.metadata() else { continue };
+            if !meta.is_file() || meta.len() > MAX_REGISTRY_FILE {
+                continue;
+            }
+            let (modified, len) = (meta.modified().ok(), meta.len());
+            let cached = self.files.remove(&path).filter(|(m, l, at, _)| {
+                Some(*m) == modified && *l == len && at.duration_since(*m).is_ok_and(|d| d >= REGISTRY_SETTLED)
+            });
+            let (read_at, parsed) = match cached {
+                Some((_, _, at, e)) => (at, e),
+                None => match std::fs::read_to_string(&path) {
+                    Ok(text) => (now, parse_registry_entry(&text)),
+                    Err(_) => continue,
+                },
+            };
+            out.extend(parsed.clone());
+            if let Some(m) = modified {
+                files.insert(path, (m, len, read_at, parsed));
             }
         }
+        self.files = files;
+        out
     }
-    out
 }
 
 /// One-shot animations triggered by hook events.
@@ -548,11 +579,54 @@ mod tests {
         std::fs::write(dir.join("1.json"), r#"{"pid":1,"sessionId":"a","kind":"interactive"}"#).unwrap();
         std::fs::write(dir.join("1.abc.key"), r#"{"pid":1,"sessionId":"secret"}"#).unwrap();
         std::fs::write(dir.join("2.json"), "garbage").unwrap();
-        let got = read_registry_dir(&dir);
+        let got = RegistryReader::default().read(&dir);
         std::fs::remove_dir_all(&dir).unwrap();
         assert_eq!(got.len(), 1);
         assert_eq!(got[0].session_id, "a");
-        assert!(read_registry_dir(Path::new("/no/such/dir")).is_empty());
+        assert!(RegistryReader::default().read(Path::new("/no/such/dir")).is_empty());
+    }
+
+    #[test]
+    fn registry_reader_parses_only_changed_files() {
+        let dir = std::env::temp_dir().join(format!("tamagent-reg-cache-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("1.json");
+        let old = SystemTime::now() - Duration::from_secs(3600);
+        let write = |id: &str, at: SystemTime| {
+            std::fs::write(&file, format!(r#"{{"pid":1,"sessionId":"{id}","kind":"interactive"}}"#)).unwrap();
+            std::fs::File::options().write(true).open(&file).unwrap().set_modified(at).unwrap();
+        };
+        let ids = |r: &mut RegistryReader| r.read(&dir).into_iter().map(|e| e.session_id).collect::<Vec<_>>();
+        let mut r = RegistryReader::default();
+        write("a", old);
+        assert_eq!(ids(&mut r), ["a"]);
+        // Same time and size: the cached entry is used.
+        write("b", old);
+        assert_eq!(ids(&mut r), ["a"]);
+        write("b", old + Duration::from_secs(1));
+        assert_eq!(ids(&mut r), ["b"]);
+        // A file that changed in the last 2 seconds is always read.
+        write("c", SystemTime::now());
+        assert_eq!(ids(&mut r), ["c"]);
+        write("d", SystemTime::now());
+        assert_eq!(ids(&mut r), ["d"]);
+        std::fs::remove_file(&file).unwrap();
+        assert!(ids(&mut r).is_empty());
+
+        // Coarse times: read 1 s after the time, rewritten with the same time and
+        // size, read again 3 s after it. The first read was too early to cache.
+        let t = old - Duration::from_secs(60);
+        let at = |r: &mut RegistryReader, s: u64| {
+            r.read_at(&dir, t + Duration::from_secs(s)).into_iter().map(|e| e.session_id).collect::<Vec<_>>()
+        };
+        write("e", t);
+        assert_eq!(at(&mut r, 1), ["e"]);
+        write("f", t);
+        assert_eq!(at(&mut r, 3), ["f"]);
+        // Read late enough: cached from now on.
+        write("g", t);
+        assert_eq!(at(&mut r, 4), ["f"]);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

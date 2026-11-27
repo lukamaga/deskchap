@@ -1,15 +1,21 @@
-/* The compose window: a dark panel with the target, the text field, Dictate and Send.
-   The window is transparent; the panel sits at its top, or at its bottom when the
-   window is above the pet, and grows with the text up to 4 lines. */
+/* The compose window: a dark pill in the hover pill's place, with the target chip,
+   the text field, Dictate and Send. The window is the panel's size plus 8 px
+   around it for the shadow (MARGIN in compose.rs); compose.js asks Rust to resize
+   it whenever the panel's height changes. */
 :root {
   color-scheme: dark;
-  --panel: rgba(30, 30, 34, 0.97);
-  --border: rgba(255, 255, 255, 0.12);
-  --text: #f5f5f7;
-  --muted: #a1a1aa;
+  --panel: rgba(20, 20, 22, 0.94);
+  --border: rgba(255, 255, 255, 0.08);
+  --text: rgba(255, 255, 255, 0.92);
+  --muted: rgba(255, 255, 255, 0.5);
   --hover: rgba(255, 255, 255, 0.1);
-  --accent: #d97757;
-  --error: #ff8f7a;
+  --accent: #e07a5f;
+  --error: #ff9b85;
+  --waiting: #f5b74e;
+  --failed: #f0705f;
+  --done: #5fc98a;
+  --busy: #6ea8fe;
+  --idle: rgba(255, 255, 255, 0.38);
 }
 
 html,
@@ -21,122 +27,67 @@ body {
 }
 
 body {
+  box-sizing: border-box;
   display: flex;
   flex-direction: column;
   justify-content: flex-start;
+  padding: 8px;
   color: var(--text);
-  font: 13px/18px -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+  font: 13px/20px -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
   cursor: default;
   user-select: none;
   -webkit-user-select: none;
 }
 
+/* Above the pet the bottom edge stays put and the list opens upwards. */
 body.above {
   justify-content: flex-end;
 }
 
 #panel {
+  flex: none;
+  display: flex;
+  flex-direction: column;
   box-sizing: border-box;
   margin: 0;
-  padding: 7px 8px 7px 12px;
+  padding: 7px;
   border: 1px solid var(--border);
-  border-radius: 12px;
+  border-radius: 22px;
   background: var(--panel);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.24);
+  animation: open 160ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  --from: inset(0 calc(50% - 35px) 8px round 18px);
 }
 
-.head {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  height: 22px;
-  font-size: 12px;
+body.above #panel {
+  --from: inset(8px calc(50% - 35px) 0 round 18px);
 }
 
-.head label {
-  flex: none;
-  color: var(--muted);
-}
-
-.pick {
-  position: relative;
-  display: flex;
-  min-width: 0;
-}
-
-select {
-  min-width: 0;
-  max-width: 220px;
-  margin: 0;
-  padding: 2px 20px 2px 6px;
-  overflow: hidden;
-  border: 0;
-  border-radius: 6px;
-  background: transparent;
-  color: var(--text);
-  font: inherit;
-  font-weight: 600;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-  appearance: none;
-  -webkit-appearance: none;
-  outline: none;
-}
-
-select:hover,
-select:focus-visible {
-  background: var(--hover);
-}
-
-option {
-  background: #2a2a2e;
-  color: var(--text);
-}
-
-.pick svg {
-  position: absolute;
-  top: 50%;
-  right: 4px;
-  width: 12px;
-  height: 12px;
-  margin-top: -6px;
-  pointer-events: none;
-  color: var(--muted);
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 1.5;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-}
-
-#note {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  color: var(--muted);
-  font-size: 11px;
-  text-align: right;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-}
-
-#note.error {
-  color: var(--error);
+/* The pill widens into the panel. */
+@keyframes open {
+  from {
+    clip-path: var(--from);
+    opacity: 0.6;
+  }
+  to {
+    clip-path: inset(-12px round 34px);
+    opacity: 1;
+  }
 }
 
 .row {
   display: flex;
   align-items: flex-end;
-  gap: 4px;
-  margin-top: 4px;
+  gap: 6px;
 }
 
 textarea {
   box-sizing: border-box;
   flex: 1;
   min-width: 0;
-  height: 22px;
+  height: 28px;
   margin: 0;
-  padding: 2px 0;
+  padding: 4px 0;
   overflow-y: hidden;
   border: 0;
   background: transparent;
@@ -149,27 +100,24 @@ textarea {
 }
 
 textarea::placeholder {
-  color: rgba(255, 255, 255, 0.4);
+  color: var(--muted);
 }
 
 button {
+  position: relative;
   display: grid;
   flex: none;
   place-items: center;
-  width: 26px;
-  height: 26px;
+  width: 28px;
+  height: 28px;
   margin: 0;
   padding: 0;
   border: 0;
-  border-radius: 999px;
+  border-radius: 50%;
   background: transparent;
-  color: var(--muted);
-  cursor: default;
-}
-
-button:hover {
-  background: var(--hover);
   color: var(--text);
+  font: inherit;
+  cursor: default;
 }
 
 button:focus-visible {
@@ -177,27 +125,9 @@ button:focus-visible {
   outline-offset: 1px;
 }
 
-#send {
-  background: var(--accent);
-  color: #fff;
-}
-
-#send:hover {
-  filter: brightness(1.08);
-}
-
-#send:disabled {
-  opacity: 0.4;
-  filter: none;
-}
-
-button:active:not(:disabled) {
-  opacity: 0.75;
-}
-
 button svg {
-  width: 16px;
-  height: 16px;
+  width: 18px;
+  height: 18px;
   fill: none;
   stroke: currentColor;
   stroke-width: 1.5;
@@ -205,6 +135,179 @@ button svg {
   stroke-linejoin: round;
 }
 
+/* The target chip: the session's first letter and a dot coloured by its status. */
+#target {
+  background: rgba(255, 255, 255, 0.1);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+#target:hover,
+#target[aria-expanded="true"] {
+  background: rgba(255, 255, 255, 0.18);
+}
+
+#target .plus {
+  display: none;
+  width: 16px;
+  height: 16px;
+}
+
+#target.new .letter,
+#target.new .dot {
+  display: none;
+}
+
+#target.new .plus {
+  display: block;
+}
+
+.dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--dot, var(--idle));
+}
+
+#target .dot {
+  position: absolute;
+  right: -1px;
+  bottom: -1px;
+  box-shadow: 0 0 0 2px rgb(20, 20, 22);
+}
+
+[data-kind="waiting"] {
+  --dot: var(--waiting);
+}
+
+[data-kind="failed"] {
+  --dot: var(--failed);
+}
+
+[data-kind="done"] {
+  --dot: var(--done);
+}
+
+[data-kind="busy"] {
+  --dot: var(--busy);
+}
+
+#mic {
+  color: var(--muted);
+}
+
+#mic:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+
+#send {
+  background: var(--accent);
+  color: #fff;
+}
+
 #send svg {
-  stroke-width: 1.75;
+  width: 16px;
+  height: 16px;
+  stroke-width: 2;
+}
+
+#send:hover {
+  filter: brightness(1.08);
+}
+
+#send:disabled {
+  opacity: 0.35;
+  filter: none;
+}
+
+button:active:not(:disabled) {
+  opacity: 0.75;
+}
+
+/* One line under the field, lined up with the text. */
+#note {
+  display: block;
+  overflow: hidden;
+  margin: 1px 0 0 34px;
+  color: var(--error);
+  font-size: 12px;
+  line-height: 16px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+#note[hidden] {
+  display: none;
+}
+
+/* The target list: sessions with their status, then New session. */
+#list {
+  max-height: 196px;
+  margin: 7px -7px -7px;
+  padding: 4px;
+  overflow-y: auto;
+  border-top: 1px solid var(--border);
+}
+
+body.above #list {
+  order: -1;
+  margin: -7px -7px 7px;
+  border-top: 0;
+  border-bottom: 1px solid var(--border);
+}
+
+#list[hidden] {
+  display: none;
+}
+
+.item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  box-sizing: border-box;
+  width: 100%;
+  height: 32px;
+  padding: 0 10px;
+  border-radius: 10px;
+  text-align: left;
+}
+
+.item.active {
+  background: var(--hover);
+}
+
+.item .dot,
+.item svg {
+  flex: none;
+}
+
+.item svg {
+  width: 14px;
+  height: 14px;
+  margin: 0 -3px;
+}
+
+.item .name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.item[aria-selected="true"] .name {
+  font-weight: 600;
+}
+
+.item .status {
+  flex: none;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #panel {
+    animation: none;
+  }
 }

@@ -5,8 +5,8 @@ use std::time::{Duration, Instant};
 
 /// Room above the pet for the bubble, in logical pixels.
 pub const BUBBLE_SPACE: f64 = 40.0;
-/// Room under the pet for the hover bar, in logical pixels.
-pub const BAR_SPACE: f64 = 36.0;
+/// Room under the pet for the hover pill (36 high), its gap and its shadow, in logical pixels.
+pub const BAR_SPACE: f64 = 52.0;
 /// The window is at least this wide so the bubble text fits.
 pub const MIN_WIDTH: f64 = 220.0;
 /// Gap to the screen corner for the default position, in logical pixels.
@@ -60,15 +60,20 @@ pub fn default_center(work: Rect, size: u32, scale: f64) -> (f64, f64) {
     )
 }
 
-/// Top-left corner of the compose window (physical pixels): centred under `pet`
-/// (the pet and its bar), or above it when there is no room below, inside `work`.
-/// The flag is true when it is above.
-pub fn compose_origin(pet: Rect, work: Rect, w: f64, h: f64, gap: f64) -> (f64, f64, bool) {
-    let x = (pet.x + pet.w / 2.0 - w / 2.0).min(work.x + work.w - w).max(work.x);
-    let below = pet.y + pet.h + gap;
-    let above = below + h > work.y + work.h;
-    let y = if above { pet.y - gap - h } else { below };
-    (x, y.min(work.y + work.h - h).max(work.y), above)
+/// The compose window's left edge and the edge next to the pet (physical pixels),
+/// centred on `center_x` inside `work`. Its top is `below` when a window of
+/// `max_h` fits there; else its bottom is `above`, and the flag is true.
+pub fn compose_place(center_x: f64, below: f64, above: f64, work: Rect, w: f64, max_h: f64) -> (f64, f64, bool) {
+    let x = (center_x - w / 2.0).min(work.x + work.w - w).max(work.x);
+    let up = below + max_h > work.y + work.h;
+    (x, if up { above } else { below }, up)
+}
+
+/// The top of a compose window `h` high whose edge next to the pet is `edge`,
+/// kept inside `work`.
+pub fn compose_top(edge: f64, above: bool, h: f64, work: Rect) -> f64 {
+    let y = if above { edge - h } else { edge };
+    y.min(work.y + work.h - h).max(work.y)
 }
 
 /// Moves a pet centre up so the bottom of the window, with the bar, is inside
@@ -147,8 +152,8 @@ mod tests {
 
     #[test]
     fn sizes() {
-        assert_eq!(window_size(120), (220.0, 206.0));
-        assert_eq!(window_size(240), (240.0, 336.0));
+        assert_eq!(window_size(120), (220.0, 222.0));
+        assert_eq!(window_size(240), (240.0, 352.0));
         assert_eq!(center_offset(120), (110.0, 105.0));
         assert_eq!(center_offset(240), (120.0, 170.0));
         assert_eq!(pet_height(96), 104.0);
@@ -162,7 +167,7 @@ mod tests {
         let monitors = [main, side];
         assert_eq!(restore_center(Some((-100.0, 500.0)), &monitors, work, 120, 2.0), (-100.0, 500.0));
         let corner = default_center(work, 120, 2.0);
-        assert_eq!(corner, (2880.0 - 252.0, 1750.0 - 234.0));
+        assert_eq!(corner, (2880.0 - 252.0, 1750.0 - 266.0));
         assert_eq!(default_center(work, 240, 1.0).0, 2880.0 - 136.0);
         assert_eq!(restore_center(Some((5000.0, 500.0)), &monitors, work, 120, 2.0), corner);
         assert_eq!(restore_center(None, &monitors, work, 120, 2.0), corner);
@@ -182,18 +187,20 @@ mod tests {
     #[test]
     fn compose_placement() {
         let work = Rect { x: 0.0, y: 25.0, w: 1440.0, h: 850.0 };
-        let pet = Rect { x: 600.0, y: 300.0, w: 220.0, h: 166.0 };
-        assert_eq!(compose_origin(pet, work, 380.0, 120.0, 4.0), (520.0, 470.0, false));
-        // No room below: above the pet.
-        let low = Rect { y: 700.0, ..pet };
-        assert_eq!(compose_origin(low, work, 380.0, 120.0, 4.0), (520.0, 576.0, true));
+        // Under the pet: the top stays where the pill was while the panel grows.
+        assert_eq!(compose_place(710.0, 470.0, 300.0, work, 336.0, 120.0), (542.0, 470.0, false));
+        assert_eq!(compose_top(470.0, false, 60.0, work), 470.0);
+        assert_eq!(compose_top(470.0, false, 200.0, work), 470.0);
+        // No room below for 4 lines: above the pet, the bottom stays.
+        assert_eq!(compose_place(710.0, 760.0, 600.0, work, 336.0, 120.0), (542.0, 600.0, true));
+        assert_eq!(compose_top(600.0, true, 60.0, work), 540.0);
+        assert_eq!(compose_top(600.0, true, 200.0, work), 400.0);
         // Near the right and left edges: kept inside the work area.
-        assert_eq!(compose_origin(Rect { x: 1300.0, ..pet }, work, 380.0, 120.0, 4.0).0, 1060.0);
-        assert_eq!(compose_origin(Rect { x: -50.0, ..pet }, work, 380.0, 120.0, 4.0).0, 0.0);
-        // A pet taller than the room above and below still lands inside.
-        let tall = Rect { x: 600.0, y: 30.0, w: 220.0, h: 840.0 };
-        let (_, y, _) = compose_origin(tall, work, 380.0, 120.0, 4.0);
-        assert_eq!(y, 25.0);
+        assert_eq!(compose_place(1400.0, 470.0, 300.0, work, 336.0, 120.0).0, 1104.0);
+        assert_eq!(compose_place(60.0, 470.0, 300.0, work, 336.0, 120.0).0, 0.0);
+        // A window taller than the room still lands inside.
+        assert_eq!(compose_top(470.0, false, 600.0, work), 275.0);
+        assert_eq!(compose_top(100.0, true, 200.0, work), 25.0);
     }
 
     #[test]

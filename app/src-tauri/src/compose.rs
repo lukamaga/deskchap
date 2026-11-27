@@ -2,29 +2,73 @@
 //! through the session's mod (the outbox), else the clipboard, or a
 //! `claude://code/new` link for a new session.
 
-use crate::geometry::{self, Rect};
+use crate::geometry::{self, Rect, BAR_SPACE, BUBBLE_SPACE};
 use crate::{core, dictation, focus, now_ms, outbox, refresh, sessions, texts, PET_WINDOW};
+use serde::Deserialize;
 use serde_json::{json, Value};
-use std::sync::Mutex;
+use std::sync::{Mutex, MutexGuard};
 use std::time::Duration;
 use tauri::{
-    AppHandle, Emitter, LogicalPosition, Manager, PhysicalPosition, Position, WebviewUrl, WebviewWindow,
-    WebviewWindowBuilder,
+    AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, PhysicalPosition, Position, WebviewUrl, WebviewWindow,
+    WebviewWindowBuilder, WindowEvent,
 };
 
 const WINDOW: &str = "compose";
 /// The target id for a new session.
 const NEW_TARGET: &str = "new";
-const WIDTH: f64 = 380.0;
-const HEIGHT: f64 = 120.0;
-/// Gap between the pet and the compose window, logical pixels.
-const GAP: f64 = 4.0;
+/// The panel's width before it is clamped to the work area, logical pixels.
+const PANEL_WIDTH: f64 = 320.0;
+/// The panel's height with one line of text.
+const PANEL_HEIGHT: f64 = 44.0;
+/// The panel's height with 4 lines: it goes under the pet only when this fits.
+const PANEL_MAX_HEIGHT: f64 = 104.0;
+/// Transparent room around the panel for its shadow: the `body` padding in compose.css.
+const MARGIN: f64 = 8.0;
+/// Gap between the pet and the panel when the panel is above the pet.
+const GAP: f64 = 6.0;
 /// How long the "Sent" and "Copied" bubbles stay.
 const NOTE_MS: i64 = 3000;
 
-/// The compose window's top-left corner for the pet's current place (physical
-/// pixels), the scale of the pet's display and whether it sits above the pet.
-fn placement(app: &AppHandle) -> Option<(PhysicalPosition<i32>, f64, bool)> {
+/// Where the panel goes, from the pet window: logical pixels from its top.
+/// `bottom` is the top of the hover pill, `top` the top of the pet.
+#[derive(Clone, Copy, Deserialize)]
+pub struct Anchor {
+    top: f64,
+    bottom: f64,
+}
+
+/// The compose window's place on the pet's display, physical pixels except
+/// `width` and `height`, which are logical.
+#[derive(Clone, Copy)]
+struct Place {
+    x: f64,
+    /// The window edge next to the pet: its top, or its bottom when `above`.
+    edge: f64,
+    above: bool,
+    scale: f64,
+    work: Rect,
+    /// The window width.
+    width: f64,
+    /// The panel height, as the page last reported it.
+    height: f64,
+}
+
+/// The open window's place. Never held while calling a window API.
+static PLACE: Mutex<Option<Place>> = Mutex::new(None);
+
+fn place_lock() -> MutexGuard<'static, Option<Place>> {
+    PLACE.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Whether the compose window is open. Cheap, for the cursor poll.
+pub fn is_open() -> bool {
+    place_lock().is_some()
+}
+
+/// The compose window's place for the pet's current position, with the panel's
+/// top where the pill is, or its bottom just above the pet when there is no
+/// room below for 4 lines.
+fn placement(app: &AppHandle, at: Option<Anchor>) -> Option<Place> {
     let pet = app.get_webview_window(PET_WINDOW)?;
     let (pos, size, sf) = (pet.outer_position().ok()?, pet.outer_size().ok()?, pet.scale_factor().ok()?);
     let monitor = pet.current_monitor().ok().flatten()?;
@@ -32,28 +76,67 @@ fn placement(app: &AppHandle) -> Option<(PhysicalPosition<i32>, f64, bool)> {
     let wa = monitor.work_area();
     let work =
         Rect { x: wa.position.x as f64, y: wa.position.y as f64, w: wa.size.width as f64, h: wa.size.height as f64 };
-    // The pet and its bar: the window without the bubble space.
-    let top = pos.y as f64 + geometry::BUBBLE_SPACE * sf;
-    let pet_rect = Rect { x: pos.x as f64, y: top, w: size.width as f64, h: pos.y as f64 + size.height as f64 - top };
-    let (x, y, above) = geometry::compose_origin(pet_rect, work, WIDTH * scale, HEIGHT * scale, GAP * scale);
-    Some((PhysicalPosition::new(x.round() as i32, y.round() as i32), scale, above))
+    let window_h = size.height as f64 / sf;
+    let at = at
+        .filter(|a| a.top.is_finite() && a.bottom.is_finite())
+        .unwrap_or(Anchor { top: BUBBLE_SPACE, bottom: window_h - BAR_SPACE + 6.0 });
+    let (top, bottom) = (at.top.clamp(0.0, window_h), at.bottom.clamp(0.0, window_h));
+    let width = (PANEL_WIDTH + 2.0 * MARGIN).min(work.w / scale);
+    let (x, edge, above) = geometry::compose_place(
+        pos.x as f64 + size.width as f64 / 2.0,
+        pos.y as f64 + bottom * sf - MARGIN * scale,
+        pos.y as f64 + top * sf - (GAP - MARGIN) * scale,
+        work,
+        width * scale,
+        (PANEL_MAX_HEIGHT + 2.0 * MARGIN) * scale,
+    );
+    Some(Place { x, edge, above, scale, work, width, height: PANEL_HEIGHT })
 }
 
-/// Shows the compose window next to the pet, or moves the open one there, and
-/// gives it the keyboard. Runs off the main thread: building a window inside a
-/// command or menu handler can deadlock on Windows.
-fn open_window(app: &AppHandle, dictate: bool) {
+/// The window's top-left corner and logical size for `p`.
+fn frame(p: &Place) -> (PhysicalPosition<f64>, LogicalSize<f64>) {
+    let h = ((p.height + 2.0 * MARGIN) * p.scale).min(p.work.h);
+    let y = geometry::compose_top(p.edge, p.above, h, p.work);
+    (PhysicalPosition::new(p.x, y), LogicalSize::new(p.width, h / p.scale))
+}
+
+/// tao on macOS converts a physical position with the window's own scale, not
+/// the scale of the pet's display, so it gets a logical one there.
+fn position(p: PhysicalPosition<f64>, scale: f64) -> Position {
+    if cfg!(target_os = "macos") {
+        LogicalPosition::new(p.x / scale, p.y / scale).into()
+    } else {
+        PhysicalPosition::new(p.x.round() as i32, p.y.round() as i32).into()
+    }
+}
+
+fn apply(w: &WebviewWindow, p: &Place) {
+    let (at, size) = frame(p);
+    let _ = w.set_size(size);
+    let _ = w.set_position(position(at, p.scale));
+}
+
+/// Shows the compose window in the pill's place, or moves the open one there,
+/// and gives it the keyboard. Runs off the main thread: building a window inside
+/// a command or menu handler can deadlock on Windows.
+fn open_window(app: &AppHandle, dictate: bool, at: Option<Anchor>) {
     static OPENING: Mutex<()> = Mutex::new(());
     let _one_at_a_time = OPENING.lock().unwrap_or_else(|e| e.into_inner());
-    let place = placement(app);
-    let options = json!({"dictate": dictate, "above": place.is_some_and(|p| p.2)});
     let existing = app.get_webview_window(WINDOW);
+    let place = placement(app, at).map(|mut p| {
+        // An open panel keeps its height; a new one starts with one line.
+        if let (Some(_), Some(old)) = (&existing, *place_lock()) {
+            p.height = old.height;
+        }
+        p
+    });
+    *place_lock() = place;
+    let options = json!({"dictate": dictate, "above": place.is_some_and(|p| p.above)});
     let w = match existing.clone() {
         Some(w) => w,
         None => {
             let builder = WebviewWindowBuilder::new(app, WINDOW, WebviewUrl::App("compose.html".into()))
                 .title("Write to Claude")
-                .inner_size(WIDTH, HEIGHT)
                 .resizable(false)
                 .minimizable(false)
                 .maximizable(false)
@@ -67,27 +150,38 @@ fn open_window(app: &AppHandle, dictate: bool) {
                 .initialization_script(format!("window.__TAMAGENT_COMPOSE__ = {options};"));
             // Logical position on the pet's display, so the window opens there.
             let builder = match place {
-                Some((p, scale, _)) => builder.position(p.x as f64 / scale, p.y as f64 / scale),
-                None => builder.center(),
+                Some(p) => {
+                    let (at, size) = frame(&p);
+                    builder.inner_size(size.width, size.height).position(at.x / p.scale, at.y / p.scale)
+                }
+                None => builder.inner_size(PANEL_WIDTH + 2.0 * MARGIN, PANEL_HEIGHT + 2.0 * MARGIN).center(),
             };
             match builder.build() {
-                Ok(w) => w,
+                Ok(w) => {
+                    let a = app.clone();
+                    w.on_window_event(move |e| match e {
+                        // Back from another app: that app gets the keyboard back on close.
+                        WindowEvent::Focused(true) => front::remember(),
+                        WindowEvent::Destroyed => {
+                            *place_lock() = None;
+                            let _ = a.emit_to(PET_WINDOW, "compose", false);
+                            front::restore();
+                        }
+                        _ => {}
+                    });
+                    w
+                }
                 Err(e) => {
                     eprintln!("tamagent: cannot open the compose window: {e}");
+                    *place_lock() = None;
+                    front::forget();
                     return;
                 }
             }
         }
     };
-    if let Some((p, scale, _)) = place {
-        // tao on macOS converts a physical position with the window's own scale,
-        // not the scale of the pet's display, so it gets the logical position.
-        let at: Position = if cfg!(target_os = "macos") {
-            LogicalPosition::new(p.x as f64 / scale, p.y as f64 / scale).into()
-        } else {
-            p.into()
-        };
-        let _ = w.set_position(at);
+    if let Some(p) = &place {
+        apply(&w, p);
     }
     let _ = w.show();
     // Windows gives a shown top-level window a taskbar button again.
@@ -97,19 +191,40 @@ fn open_window(app: &AppHandle, dictate: bool) {
     // the keyboard, so the text field gets the typing.
     let _ = w.set_focus();
     let _ = w.as_ref().set_focus();
+    let _ = app.emit_to(PET_WINDOW, "compose", true);
     if existing.is_some() {
         let _ = app.emit_to(WINDOW, "compose-open", options);
     }
 }
 
+/// Opens the compose window. `place` says where the pill and the pet are.
 #[tauri::command]
-pub fn open_compose(app: AppHandle, dictate: bool) {
-    std::thread::spawn(move || open_window(&app, dictate));
+pub fn open_compose(app: AppHandle, dictate: bool, place: Option<Anchor>) {
+    front::remember();
+    std::thread::spawn(move || open_window(&app, dictate, place));
 }
 
-/// Sessions ranked like a click, so the first is the default target, then a new session.
+/// Fits the window to the panel, `height` logical pixels, keeping the edge
+/// next to the pet in place.
+#[tauri::command]
+pub fn compose_fit(window: WebviewWindow, height: f64) {
+    if window.label() != WINDOW || !height.is_finite() || height <= 0.0 {
+        return;
+    }
+    let place = place_lock().as_mut().map(|p| {
+        p.height = height;
+        *p
+    });
+    if let Some(p) = place {
+        apply(&window, &p);
+    }
+}
+
+/// Sessions ranked like a click, so the first is the default target, then a new
+/// session. `kind` picks the colour of the status dot.
 #[tauri::command]
 pub fn compose_targets(app: AppHandle) -> Value {
+    const KINDS: [&str; 5] = ["waiting", "failed", "done", "busy", "idle"];
     let t = texts::get();
     let shared = core(&app);
     let c = shared.lock();
@@ -117,9 +232,12 @@ pub fn compose_targets(app: AppHandle) -> Value {
         .sessions
         .ranked()
         .iter()
-        .map(|s| json!({"id": s.session_id, "label": s.label(), "status": s.status_word(t)}))
+        .map(|s| {
+            let kind = KINDS[usize::from(s.category()).min(4)];
+            json!({"id": s.session_id, "label": s.label(), "status": s.status_word(t), "kind": kind})
+        })
         .collect();
-    list.push(json!({"id": NEW_TARGET, "label": t.new_session, "status": ""}));
+    list.push(json!({"id": NEW_TARGET, "label": t.new_session, "status": "", "kind": "new"}));
     Value::Array(list)
 }
 
@@ -132,10 +250,14 @@ pub async fn compose_send(app: AppHandle, target: String, text: String) -> Resul
         outbox::TextError::TooLong => t.message_too_long.to_string(),
     })?;
     if target == NEW_TARGET {
-        if let Err(e) = focus::open_new_session(&text) {
-            eprintln!("tamagent: cannot open a new session: {e}");
-            copy(&text)?;
-            show_note(&app, t.copied.to_string());
+        match focus::open_new_session(&text) {
+            // The Claude app takes the keyboard; do not give it back to the app before.
+            Ok(()) => front::forget(),
+            Err(e) => {
+                eprintln!("tamagent: cannot open a new session: {e}");
+                copy(&text)?;
+                show_note(&app, t.copied.to_string());
+            }
         }
         return Ok(());
     }
@@ -160,6 +282,7 @@ pub async fn compose_send(app: AppHandle, target: String, text: String) -> Resul
         // No mod fetches for this session: copy, then open it like a click.
         copy(&text)?;
         show_note(&app, format!("{} \u{b7} {} {label}", t.copied, t.paste_in));
+        front::forget();
         crate::spawn_open(&app, Some(target));
     }
     Ok(())
@@ -185,4 +308,55 @@ fn show_note(app: &AppHandle, text: String) {
         std::thread::sleep(Duration::from_millis(NOTE_MS as u64 + 50));
         refresh(&app);
     });
+}
+
+/// macOS: the app that had the keyboard before the compose window opened gets it
+/// back when the window closes. Windows does that by itself.
+#[cfg(target_os = "macos")]
+mod front {
+    use objc2::rc::Retained;
+    use objc2_app_kit::{NSApplicationActivationOptions, NSRunningApplication, NSWorkspace};
+    use std::sync::{Mutex, MutexGuard};
+
+    static PREVIOUS: Mutex<Option<Retained<NSRunningApplication>>> = Mutex::new(None);
+
+    fn previous() -> MutexGuard<'static, Option<Retained<NSRunningApplication>>> {
+        PREVIOUS.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Remembers the frontmost app, on open and whenever the window gets the
+    /// keyboard, so a window left open while the user worked elsewhere goes back
+    /// to the app they came from last. Once Tamagent is frontmost, the app before
+    /// it still owns the menu bar, since an accessory app does not take it. Keeps
+    /// the last one when neither is another app.
+    pub fn remember() {
+        let me = NSRunningApplication::currentApplication();
+        let ws = NSWorkspace::sharedWorkspace();
+        if let Some(app) =
+            [ws.frontmostApplication(), ws.menuBarOwningApplication()].into_iter().flatten().find(|a| *a != me)
+        {
+            *previous() = Some(app);
+        }
+    }
+
+    /// Forgets the app: the window opened another one.
+    pub fn forget() {
+        previous().take();
+    }
+
+    /// Activates the remembered app, only while Tamagent is still the active app:
+    /// a click into another app closes the window too, and that app keeps the keyboard.
+    pub fn restore() {
+        let Some(app) = previous().take() else { return };
+        if NSRunningApplication::currentApplication().isActive() {
+            app.activateWithOptions(NSApplicationActivationOptions::empty());
+        }
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+mod front {
+    pub fn remember() {}
+    pub fn forget() {}
+    pub fn restore() {}
 }

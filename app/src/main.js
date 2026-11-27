@@ -1,4 +1,4 @@
-// Tamagent pet window: sprite renderer, bubble, hover bar, click, drag and look directions.
+// Tamagent pet window: sprite renderer, bubble, hover pill, click, drag and look directions.
 // The Rust side owns the state; this file only draws it.
 "use strict";
 
@@ -45,8 +45,10 @@ const BASE_LOOPS = { idle: Infinity, waiting: Infinity, running: Infinity, faile
 const LOOK_DEAD_ZONE = 0.6; // times the pet width, around the pet centre
 const LOOK_TIMEOUT_MS = 1200;
 const DRAG_THRESHOLD_PX = 4;
-const BAR_HIDE_MS = 1500; // the bar fades out this long after the cursor left
-const BAR_FADE_MS = 180;
+const BAR_HIDE_MS = 1200; // the pill fades out this long after the cursor left
+const BAR_FADE_MS = 120;
+const BAR_GAP_PX = 2; // between the pet rect (the feet plus 4 px) and the pill
+const BAR_SHADOW_PX = 10; // room under the pill for its shadow
 
 const petEl = document.getElementById("pet");
 const bubbleEl = document.getElementById("bubble");
@@ -56,7 +58,7 @@ const barEl = document.getElementById("bar");
 const barButtons = [...barEl.querySelectorAll("button")];
 const reducedQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
 
-const view = { pet: null, size: 120, bbox: null, barSpace: 36 };
+const view = { pet: null, size: 120, bbox: null, barSpace: 52 };
 const state = {
   base: "idle",
   token: 0,
@@ -66,6 +68,8 @@ const state = {
   look: null,
   lookTimer: 0,
   systemReduced: false,
+  composing: false, // the compose window is open
+  hidden: false, // the app hid the window
 };
 const anim = { name: null, kind: null, frame: 0, loops: 0, timer: 0 };
 
@@ -90,7 +94,13 @@ function play(name, kind, loops) {
   schedule();
 }
 
+/** No animation timers while nobody can see the pet. */
+function paused() {
+  return state.hidden || document.hidden;
+}
+
 function schedule() {
+  if (paused()) return;
   const d = DURATIONS[anim.name];
   // Reduced motion: hold the first frame for the length of one loop.
   const ms = reduced() ? d.reduce((a, b) => a + b, 0) : d[anim.frame];
@@ -110,6 +120,15 @@ function step() {
   }
   draw(ROW[anim.name], anim.frame);
   schedule();
+}
+
+function onVisibility() {
+  if (paused()) {
+    clearTimeout(anim.timer);
+    anim.timer = 0;
+  } else if (!anim.timer) {
+    restart();
+  }
 }
 
 function finished() {
@@ -187,12 +206,12 @@ function petRect() {
   return { x: left + b.x * s - pad, y: top + b.y * s - pad, w: b.w * s + 2 * pad, h: b.h * s + 2 * pad };
 }
 
-/** Window-relative rect of the bar, from the bottom of the pet rect, so the gap counts too. */
+/** Window-relative rect of the pill, from the bottom of the pet rect, so the gap counts too. */
 function barRect() {
   const pr = petRect();
   const w = barEl.offsetWidth;
   const h = barEl.offsetHeight;
-  const top = Math.round(Math.min(pr.y + pr.h + 2, window.innerHeight - h - 2));
+  const top = Math.round(Math.min(pr.y + pr.h + BAR_GAP_PX, window.innerHeight - h - BAR_SHADOW_PX));
   const from = Math.min(top, pr.y + pr.h);
   return { x: (window.innerWidth - w) / 2, y: from, w, h: top + h - from, top };
 }
@@ -297,7 +316,7 @@ function onCursor({ x, y }) {
   }
 }
 
-// ---- Hover bar: Write, Speak, Menu ------------------------------------------
+// ---- Hover pill: Write and Speak ---------------------------------------------
 
 let barTimer = 0;
 let barLeaving = false;
@@ -344,7 +363,7 @@ function hideBar() {
  */
 function onHover(p) {
   const overBar = !!p && !barEl.hidden && within(p, barRect());
-  if (p && !state.drag && (overBar || within(p, petRect()))) showBar();
+  if (p && !state.drag && !state.composing && (overBar || within(p, petRect()))) showBar();
   else leaveBar();
   for (const b of barButtons) {
     const r = b.getBoundingClientRect();
@@ -352,11 +371,12 @@ function onHover(p) {
   }
 }
 
+// The compose panel opens where the pill is, or above the pet when there is no room below.
 barEl.addEventListener("click", (e) => {
   const action = e.target.closest("button")?.dataset.action;
-  if (action === "write") invoke("open_compose", { dictate: false }).catch(() => {});
-  if (action === "speak") invoke("open_compose", { dictate: true }).catch(() => {});
-  if (action === "menu") invoke("show_menu").catch(() => {});
+  if (action !== "write" && action !== "speak") return;
+  const place = { top: petRect().y, bottom: barRect().top };
+  invoke("open_compose", { dictate: action === "speak", place }).catch(() => {});
 });
 
 // ---- Pointer: click, drag, menu -------------------------------------------
@@ -423,6 +443,11 @@ async function init() {
     update();
   });
   await listen("hover", (e) => onHover(e.payload));
+  // The compose panel takes the pill's place while it is open.
+  await listen("compose", (e) => {
+    state.composing = !!e.payload;
+    if (state.composing) hideBar();
+  });
   await listen("drag-end", () => {
     // The system drag takes the mouse, so the webview often never sees pointerup.
     press = null;
@@ -433,13 +458,21 @@ async function init() {
     state.systemReduced = !!e.payload;
     restart();
   });
+  // Stop the animation while the window is hidden; start the current one again on show.
+  await listen("pet-visible", (e) => {
+    state.hidden = !e.payload;
+    onVisibility();
+  });
+  document.addEventListener("visibilitychange", onVisibility);
   reducedQuery.addEventListener("change", restart);
   window.addEventListener("resize", layout);
 
   await loadPet();
   const s = await invoke("get_state");
   state.systemReduced = !!s.reducedMotion;
+  state.hidden = s.visible === false;
   applyState(s.pet);
+  onVisibility();
 }
 
 init();

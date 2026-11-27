@@ -9,26 +9,22 @@
   </head>
   <body>
     <form id="panel" autocomplete="off">
-      <div class="head">
-        <label for="target">To:</label>
-        <span class="pick">
-          <select id="target"></select>
-          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 6.5l3.5 3.5 3.5-3.5" /></svg>
-        </span>
-        <output id="note" for="text"></output>
-      </div>
       <div class="row">
-        <textarea id="text" rows="1" maxlength="20000" placeholder="Write a message" aria-label="Message"></textarea>
+        <button type="button" id="target" aria-haspopup="listbox" aria-expanded="false" aria-controls="list">
+          <span class="letter" aria-hidden="true"></span>
+          <svg class="plus" viewBox="0 0 20 20" aria-hidden="true"><path d="M10 5.5v9M5.5 10h9" /></svg>
+          <span class="dot" aria-hidden="true"></span>
+        </button>
+        <textarea id="text" rows="1" maxlength="20000" placeholder="Message Claude" aria-label="Message"></textarea>
         <button type="button" id="mic" aria-label="Dictate" title="Dictate">
-          <svg viewBox="0 0 16 16" aria-hidden="true">
-            <rect x="5.75" y="1.75" width="4.5" height="7.5" rx="2.25" />
-            <path d="M3.25 7.25a4.75 4.75 0 0 0 9.5 0M8 12v2.25" />
-          </svg>
+          <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4.5 8.25v3.5M8.17 4.5v11M11.83 6.25v7.5M15.5 8.5v3" /></svg>
         </button>
         <button type="submit" id="send" aria-label="Send" title="Send">
-          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 12.75v-9.5M3.75 7.5L8 3.25l4.25 4.25" /></svg>
+          <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 15.25v-10.5M5.5 9.25 10 4.75l4.5 4.5" /></svg>
         </button>
       </div>
+      <output id="note" for="text" hidden></output>
+      <div id="list" role="listbox" aria-label="Send to" hidden></div>
     </form>
   </body>
 </html>

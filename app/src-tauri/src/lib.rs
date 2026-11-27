@@ -1,13 +1,15 @@
 //! Tamagent: a desktop pet for Claude Code.
 //!
 //! Threads: the HTTP server, the registry reader (1 s), the visibility check (2 s)
-//! and the cursor poll (40 ms). They share `Core` behind one mutex.
+//! and the cursor poll (40 ms near the pet, else 100 ms). They share `Core`
+//! behind one mutex.
 //! Rule: never call a Tauri window or menu API while holding that mutex, because
 //! those calls may wait for the main thread, which may be waiting for the mutex.
 //! Changes to the tray menu, the `pet-state` event and show/hide run on the main
 //! thread and read the latest state there, so they are applied in order.
 
 mod compose;
+mod cursor;
 mod dictation;
 mod focus;
 mod geometry;
@@ -29,7 +31,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System};
 use tauri::tray::TrayIconBuilder;
 use tauri::{
-    AppHandle, Emitter, LogicalSize, Manager, PhysicalPosition, WebviewUrl, WebviewWindowBuilder, WindowEvent,
+    AppHandle, Emitter, LogicalSize, Manager, PhysicalPosition, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
+    WindowEvent,
 };
 use tauri_plugin_autostart::ManagerExt;
 
@@ -207,6 +210,8 @@ fn apply_visibility(app: &AppHandle) {
             } else {
                 let _ = w.hide();
             }
+            // The page stops its animation while the window is hidden.
+            let _ = a.emit_to(PET_WINDOW, "pet-visible", want);
         });
     }
 }
@@ -445,12 +450,12 @@ fn registry_dir(home: &Path) -> PathBuf {
 
 fn registry_loop(app: AppHandle, dir: PathBuf) {
     let mut sys = System::new();
+    let mut reader = sessions::RegistryReader::default();
     let mut tick: u64 = 0;
     #[cfg(target_os = "macos")]
     let me = focus::own_uid();
     loop {
-        let (ignored, entries): (Vec<_>, Vec<_>) =
-            sessions::read_registry_dir(&dir).into_iter().partition(|e| e.ignored);
+        let (ignored, entries): (Vec<_>, Vec<_>) = reader.read(&dir).into_iter().partition(|e| e.ignored);
         let pids: Vec<Pid> = entries.iter().filter_map(|e| e.pid).map(Pid::from_u32).collect();
         sys.refresh_processes_specifics(ProcessesToUpdate::Some(&pids), true, ProcessRefreshKind::nothing());
         let live = entries
@@ -483,10 +488,17 @@ fn registry_loop(app: AppHandle, dir: PathBuf) {
 }
 
 fn visibility_loop(app: AppHandle) {
-    let mut sys = System::new();
+    let mut watch = visibility::ClaudeWatch::default();
     let mut tick: u64 = 0;
     loop {
-        let running = visibility::claude_running(&mut sys);
+        // The process check decides the show rule only for "with-claude" without
+        // a live registry session; then a Claude that starts is found at once.
+        let eager = {
+            let shared = core(&app);
+            let c = shared.lock();
+            c.settings.show != settings::SHOW_ALWAYS && !c.sessions.any_in_registry()
+        };
+        let running = watch.running(Instant::now(), eager);
         let reduced = tick.is_multiple_of(15).then(system_reduced_motion);
         let reduced_changed = {
             let shared = core(&app);
@@ -510,46 +522,33 @@ fn visibility_loop(app: AppHandle) {
     }
 }
 
-/// The scale of `cursor_position()`. On macOS tao gives the cursor in points times
-/// the primary display's scale, but the window position in points times the
-/// window's own scale, which differ on mixed-DPI setups. On Windows both are
-/// physical pixels.
-fn cursor_scale(app: &AppHandle, window_scale: f64) -> f64 {
-    #[cfg(target_os = "macos")]
-    {
-        app.primary_monitor().ok().flatten().map(|m| m.scale_factor()).unwrap_or(window_scale)
-    }
-    #[cfg(not(target_os = "macos"))]
-    {
-        let _ = app;
-        window_scale
-    }
-}
-
-/// Click-through, look-direction cursor data and the end of drags.
-fn cursor_loop(app: AppHandle) {
+/// Click-through, look-direction cursor data and the end of drags. Polls fast
+/// near the pet, during a drag and while the compose window is open, else slowly
+/// (`cursor.rs`). A poll calls the main thread only when something changed.
+/// `w` is the pet window, passed in once: looking a window up clones an event
+/// loop proxy, which on macOS adds a source to the main run loop.
+fn cursor_loop(app: AppHandle, w: WebviewWindow) {
     let mut ignoring: Option<bool> = None;
     let mut last_cursor_emit = Instant::now();
     let mut last_cursor = (f64::NAN, f64::NAN);
     // The cursor over the hit rects, for the bar under the pet.
     let mut last_hover: Option<(f64, f64)> = None;
-    // Window position, window scale and cursor scale. Read again after the window
-    // moved or changed scale, and every 2 s.
-    let mut geom: Option<(PhysicalPosition<i32>, f64, f64)> = None;
-    let mut tick: u64 = 0;
+    // Window position and scale, and when they were read. Read again after the
+    // window moved or changed scale, and every 2 s.
+    let mut geom: Option<(PhysicalPosition<i32>, f64, Instant)> = None;
+    let mut wait = cursor::SLOW;
     loop {
-        std::thread::sleep(Duration::from_millis(40));
-        tick += 1;
-        let Some(w) = app.get_webview_window(PET_WINDOW) else { continue };
+        std::thread::sleep(wait);
+        wait = cursor::SLOW;
         let now = Instant::now();
-        let (visible, rects, look, dragging, drag_ended, moved) = {
+        let (visible, rects, look, dragging, drag_ended, moved, size) = {
             let shared = core(&app);
             let mut c = shared.lock();
             let ended = c.moves.take_ended(now);
             // Look directions only matter while the pet is idle.
             let look = c.pet.as_ref().is_some_and(|p| p.version == 2) && c.pet_state.state == "idle";
             let moved = std::mem::take(&mut c.window_moved);
-            (c.visible, c.hit_rects.clone(), look, c.moves.dragging(now), ended, moved)
+            (c.visible, c.hit_rects.clone(), look, c.moves.dragging(now), ended, moved, c.settings.size)
         };
         if drag_ended {
             let _ = app.emit("drag-end", ());
@@ -563,15 +562,18 @@ fn cursor_loop(app: AppHandle) {
             }
             continue;
         }
-        if moved || geom.is_none() || tick.is_multiple_of(50) {
+        if moved || geom.is_none_or(|(_, _, at)| now.duration_since(at) >= Duration::from_secs(2)) {
             let (Ok(pos), Ok(sf)) = (w.outer_position(), w.scale_factor()) else { continue };
-            geom = Some((pos, sf, cursor_scale(&app, sf)));
+            geom = Some((pos, sf, now));
         }
-        let Some((pos, sf, cursor_sf)) = geom else { continue };
-        let Ok(cursor) = app.cursor_position() else { continue };
+        let Some((pos, sf, _)) = geom else { continue };
+        let Some((cx, cy)) = cursor::logical(&app, sf) else { continue };
         // Window-relative logical pixels, like the hit rects.
-        let x = cursor.x / cursor_sf - pos.x as f64 / sf;
-        let y = cursor.y / cursor_sf - pos.y as f64 / sf;
+        let x = cx - pos.x as f64 / sf;
+        let y = cy - pos.y as f64 / sf;
+        if dragging || compose::is_open() || cursor::near(x, y, geometry::window_size(size)) {
+            wait = cursor::FAST;
+        }
         let over = geometry::hit(&rects, x, y);
         // Never switch to click-through in the middle of a drag.
         let inside = dragging || over;
@@ -638,7 +640,7 @@ async fn get_pet(app: AppHandle) -> Result<Value, String> {
 fn get_state(app: AppHandle) -> Value {
     let shared = core(&app);
     let c = shared.lock();
-    json!({"pet": c.pet_state, "reducedMotion": c.reduced_motion})
+    json!({"pet": c.pet_state, "reducedMotion": c.reduced_motion, "visible": c.visible})
 }
 
 #[tauri::command]
@@ -793,7 +795,7 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     std::thread::spawn(move || registry_loop(a, registry));
     let a = handle.clone();
     std::thread::spawn(move || visibility_loop(a));
-    std::thread::spawn(move || cursor_loop(handle));
+    std::thread::spawn(move || cursor_loop(handle, win));
     Ok(())
 }
 
@@ -821,6 +823,7 @@ pub fn run() {
             get_size,
             set_size,
             compose::open_compose,
+            compose::compose_fit,
             compose::compose_targets,
             compose::compose_send,
             compose::start_dictation

@@ -269,7 +269,7 @@ mod tests {
         let m = Mock::default();
         let r = route("GET", "/health", false, true, true, Some("k"), Some(b""), &m);
         assert_eq!(r.status, 200);
-        assert_eq!(r.body.unwrap(), r#"{"name":"tamagent","version":"0.1.2"}"#);
+        assert_eq!(r.body.unwrap(), r#"{"name":"tamagent","version":"0.2.0"}"#);
         assert_eq!(route("GET", "/health", true, true, true, Some("k"), Some(b""), &m).status, 403);
         assert_eq!(route("GET", "/health", false, false, true, Some("k"), Some(b""), &m).status, 403);
         assert_eq!(route("POST", "/hook", false, true, true, Some("k"), None, &m).status, 413);
@@ -388,7 +388,7 @@ mod tests {
         assert!(o.starts_with("HTTP/1.1 200") && o.ends_with(&format!(r#"{{"key":"{key}","messages":[]}}"#)), "{o}");
         let ok = raw(port, b"GET /health HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n");
         assert!(ok.starts_with("HTTP/1.1 200"), "{ok}");
-        assert!(ok.contains(r#"{"name":"tamagent","version":"0.1.2"}"#));
+        assert!(ok.contains(r#"{"name":"tamagent","version":"0.2.0"}"#));
 
         // A client that sends half a body must not block the others.
         let mut stalled = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();

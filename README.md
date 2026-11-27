@@ -40,7 +40,7 @@ Tamagent is a desktop pet for Claude Code on macOS and Windows. It sits on top o
 
 It has two parts. A Claude Code plugin sends hook events to the app and installs the app on first use. The app, built with Tauri 2, combines those events with the session list that Claude Code keeps in `~/.claude/sessions` and draws the pet.
 
-Pets use the Codex pet format. Four pets ship with Tamagent, all drawn for this project and released under CC0: Tama (the default), Pip, Puff and Byte. Pets you make with Create pet in Codex show up in Tamagent without any extra step.
+Pets use the Codex pet format. Five pets ship with Tamagent, all drawn for this project and released under CC0: Tama (the default), Pip, Puff, Byte and Misha. Pets you make with Create pet in Codex show up in Tamagent without any extra step.
 
 ## Highlights
 
@@ -152,15 +152,16 @@ The menu, the bubble and the size window are in English.
 
 ## Write and speak to Claude
 
-Hover the pet and a small bar shows under it:
+Hover the pet and a small dark pill shows under it, like the Codex pet:
 
 | Button | What it does |
 |---|---|
-| **Write** (pencil) | Opens a small compose window under the pet. |
-| **Speak** (microphone) | Opens it and starts the system dictation: Dictation on macOS, voice typing (Win+H) on Windows. |
-| **Menu** (chevron) | The same menu as a right-click. |
+| **Write** (pencil) | Opens the compose panel right under the pet, where the pill was. |
+| **Speak** (waveform) | Opens it and starts the system dictation: Dictation on macOS, voice typing (Win+H) on Windows. |
 
-In the compose window, **To:** picks the session; the default is the one a click would open. Enter sends, Shift+Enter adds a line, Escape closes, and the microphone button starts dictation again. The text arrives as your own prompt and runs when the session is idle.
+The menu is on a right-click on the pet and on the tray icon.
+
+The compose panel is one line that grows to four. The round chip on its left shows the target session's first letter and a status dot; click it to pick another session or **New session**. The default is the session a click would open. Enter sends, Shift+Enter adds a line, Escape closes, and the waveform button starts dictation again. On macOS the keyboard goes back to the app you were in when the panel closes. The text arrives as your own prompt and runs when the session is idle.
 
 | Target | How the text gets there |
 |---|---|
@@ -173,7 +174,7 @@ Dictation is part of the system and free. On macOS, if Dictation is off, macOS o
 ## Pets
 
 <p align="center">
-  <img src="docs/media/pets.png" alt="The four pets that ship with Tamagent in five states: idle, needs you, working, failed and done. Tama is an egg with a sprout, Pip a coral octopus with a heart light, Puff a pufferfish that puffs up when something fails, Byte a retro computer whose screen shows what it is doing." width="100%">
+  <img src="docs/media/pets.png" alt="The five pets that ship with Tamagent in five states: idle, needs you, working, failed and done. Tama is an egg with a sprout, Pip a coral octopus with a heart light, Puff a pufferfish that puffs up when something fails, Byte a retro computer whose screen shows what it is doing, Misha a Russian Blue cat that types on a tiny keyboard." width="100%">
 </p>
 
 | Pet | What it is |
@@ -182,8 +183,9 @@ Dictation is part of the system and free. On macOS, if Dictation is off, macOS o
 | **Pip** | A coral octopus with a heart light that pulses while it works. |
 | **Puff** | A pufferfish that blows bubbles while it works and puffs up with spikes when something fails. |
 | **Byte** | A tiny retro computer. Its screen shows code while it works, a question mark when it needs you and a check mark when it is done. |
+| **Misha** | A Russian Blue cat with green eyes. It types on a tiny keyboard while it works and gives a slow happy blink when it is done. |
 
-Choose one in the **Pet** menu, or set **Pet** in `/config` to `tama`, `pip`, `puff` or `byte`. All four are built into the app, so they work right after install on macOS and Windows. Each one comes from a script in [`tools/`](tools) (`make_tama.py`, `make_pip.py`, `make_puff.py`, `make_byte.py`), so you can change it and rebuild it.
+Choose one in the **Pet** menu, or set **Pet** in `/config` to `tama`, `pip`, `puff`, `byte` or `misha`. All five are built into the app, so they work right after install on macOS and Windows. Each one comes from a script in [`tools/`](tools) (`make_tama.py`, `make_pip.py`, `make_puff.py`, `make_byte.py`, `make_misha.py`), so you can change it and rebuild it.
 
 ## Your own pet
 
@@ -248,7 +250,7 @@ To report a vulnerability, see [SECURITY.md](SECURITY.md).
 
    ```sh
    curl http://127.0.0.1:47823/health
-   # {"name":"tamagent","version":"0.1.2"}
+   # {"name":"tamagent","version":"0.2.0"}
    ```
 
    No answer: start a new Claude Code session, or start Tamagent by hand.

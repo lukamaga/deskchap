@@ -18,7 +18,7 @@ body {
 /* The pet sits above the bar space, centred. Size, rows and bar space come from main.js. */
 #pet {
   position: absolute;
-  bottom: var(--bar-space, 36px);
+  bottom: var(--bar-space, 52px);
   left: 0;
   right: 0;
   margin: 0 auto;
@@ -78,7 +78,8 @@ body {
   }
 }
 
-/* Hover bar under the pet: Write, Speak, Menu. main.js sets `top` and shows it on hover. */
+/* Hover pill under the pet: Write and Speak, like the Codex pet. main.js sets `top`
+   and shows it while the cursor is over the pet or the pill. */
 #bar {
   position: absolute;
   top: 0;
@@ -86,14 +87,15 @@ body {
   transform: translateX(-50%);
   display: flex;
   align-items: center;
-  padding: 1px;
-  border: 1px solid rgba(255, 255, 255, 0.12);
+  box-sizing: border-box;
+  height: 36px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
   border-radius: 999px;
-  background: rgba(22, 22, 26, 0.86);
-  color: #fff;
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25);
-  animation: bar-in 140ms ease-out;
-  transition: opacity 180ms ease-out;
+  background: rgba(20, 20, 22, 0.9);
+  color: rgba(255, 255, 255, 0.9);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.24);
+  animation: bar-in 120ms ease-out;
+  transition: opacity 120ms ease-out;
 }
 
 #bar[hidden] {
@@ -105,28 +107,40 @@ body {
 }
 
 #bar button {
+  position: relative;
   display: grid;
   place-items: center;
-  width: 28px;
-  height: 28px;
+  width: 33px;
+  height: 34px;
   margin: 0;
   padding: 0;
   border: 0;
-  border-radius: 999px;
   background: transparent;
   color: inherit;
-  opacity: 0.88;
   cursor: default;
 }
 
-#bar button:hover,
-#bar button.hot {
-  background: rgba(255, 255, 255, 0.14);
-  opacity: 1;
+/* The lighter circle behind a hovered icon. */
+#bar button::before {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 28px;
+  height: 28px;
+  margin: -14px 0 0 -14px;
+  border-radius: 50%;
+  background: transparent;
+  transition: background 120ms ease-out;
 }
 
-#bar button:active {
-  background: rgba(255, 255, 255, 0.24);
+#bar button:hover::before,
+#bar button.hot::before {
+  background: rgba(255, 255, 255, 0.1);
+}
+
+#bar button:active::before {
+  background: rgba(255, 255, 255, 0.18);
 }
 
 #bar button:focus {
@@ -134,8 +148,9 @@ body {
 }
 
 #bar svg {
-  width: 16px;
-  height: 16px;
+  position: relative;
+  width: 18px;
+  height: 18px;
   fill: none;
   stroke: currentColor;
   stroke-width: 1.5;
@@ -146,15 +161,14 @@ body {
 #bar .sep {
   flex: none;
   width: 1px;
-  height: 14px;
-  margin: 0 3px;
-  background: rgba(255, 255, 255, 0.16);
+  height: 18px;
+  background: rgba(255, 255, 255, 0.14);
 }
 
 @keyframes bar-in {
   from {
     opacity: 0;
-    transform: translateX(-50%) translateY(-3px);
+    transform: translateX(-50%) translateY(2px);
   }
 }
 
