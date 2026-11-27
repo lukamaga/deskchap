@@ -75,7 +75,7 @@ def refused_port():
         port = probe.getsockname()[1]
         probe.close()
         test = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-        test.settimeout(1)
+        test.settimeout(0.3)
         try:
             test.connect(("127.0.0.1", port))
         except ConnectionRefusedError:

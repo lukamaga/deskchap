@@ -80,7 +80,7 @@ stub_pid=$!
 i=0
 while [ ! -s "$root/ports" ]; do
   i=$((i + 1))
-  if [ "$i" -gt 100 ] || ! kill -0 "$stub_pid" 2>/dev/null; then
+  if [ "$i" -gt 300 ] || ! kill -0 "$stub_pid" 2>/dev/null; then
     echo "run.sh: the stub app did not start" >&2
     exit 2
   fi

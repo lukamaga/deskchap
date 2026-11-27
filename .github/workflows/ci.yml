@@ -58,6 +58,14 @@ jobs:
       - name: cargo test
         run: cargo test
 
+
+      # The hook scripts run under the macOS /bin/sh and BSD tools, so run
+      # their tests here too, not only on Linux.
+      - name: Plugin tests (macOS shells)
+        if: runner.os == 'macOS'
+        working-directory: .
+        run: sh tests/plugin/run.sh
+
       # Start the real app and check it answers, loads a pet and follows
       # sessions and hook events (tests/app/smoke.py).
       - uses: actions/setup-python@v7
@@ -75,13 +83,6 @@ jobs:
           exe=app/src-tauri/target/debug/Tamagent
           if [ "$RUNNER_OS" = "Windows" ]; then exe="$exe.exe"; fi
           python tests/app/smoke.py "$exe"
-
-      # The hook scripts run under the macOS /bin/sh and BSD tools, so run
-      # their tests here too, not only on Linux.
-      - name: Plugin tests (macOS shells)
-        if: runner.os == 'macOS'
-        working-directory: .
-        run: sh tests/plugin/run.sh
 
   plugin:
     name: Plugin and repository checks
