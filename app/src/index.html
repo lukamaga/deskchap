@@ -10,5 +10,24 @@
   <body>
     <div id="bubble" hidden><span class="text"></span><span class="count"></span></div>
     <div id="pet" role="button" aria-label="Tamagent"></div>
+    <div id="bar" role="toolbar" aria-label="Tamagent" hidden>
+      <button type="button" data-action="write" aria-label="Write" title="Write">
+        <svg viewBox="0 0 16 16" aria-hidden="true">
+          <path d="M7.75 2.75h-3.5a1.5 1.5 0 0 0-1.5 1.5v7.5a1.5 1.5 0 0 0 1.5 1.5h7.5a1.5 1.5 0 0 0 1.5-1.5v-3.5" />
+          <path d="M11.9 2.35a1.3 1.3 0 0 1 1.84 1.84L8.4 9.53l-2.4.6.6-2.4z" />
+        </svg>
+      </button>
+      <span class="sep"></span>
+      <button type="button" data-action="speak" aria-label="Speak" title="Speak">
+        <svg viewBox="0 0 16 16" aria-hidden="true">
+          <rect x="5.75" y="1.75" width="4.5" height="7.5" rx="2.25" />
+          <path d="M3.25 7.25a4.75 4.75 0 0 0 9.5 0M8 12v2.25" />
+        </svg>
+      </button>
+      <span class="sep"></span>
+      <button type="button" data-action="menu" aria-label="Menu" title="Menu">
+        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6.25l4 4 4-4" /></svg>
+      </button>
+    </div>
   </body>
 </html>

@@ -10,6 +10,11 @@ use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
 
 #[cfg(target_os = "macos")]
 const CLAUDE_BUNDLE_ID: &str = "com.anthropic.claudefordesktop";
+/// Longer `claude://code/new` links fall back to the clipboard. Windows passes the
+/// link on a command line of at most 32767 characters.
+const MAX_NEW_SESSION_URL: usize = 16_000;
+/// The Claude app keeps only this many UTF-16 code units of the link's text.
+const MAX_NEW_SESSION_TEXT: usize = 14_336;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Route {
@@ -58,6 +63,40 @@ pub fn desktop_url(host_session_id: &str) -> String {
 
 pub fn vscode_url(session_id: &str) -> String {
     format!("vscode://anthropic.claude-code/open?session={session_id}")
+}
+
+/// Percent-encodes everything except the unreserved characters of RFC 3986.
+pub fn url_encode(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for b in text.bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_' | b'~') {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
+}
+
+/// A new Code session in the Claude desktop app, with `text` filled in. `None`
+/// when the link would be too long or the app would cut the text.
+pub fn new_session_url(text: &str) -> Option<String> {
+    let url = format!("claude://code/new?q={}", url_encode(text));
+    (url.len() <= MAX_NEW_SESSION_URL && text.encode_utf16().count() <= MAX_NEW_SESSION_TEXT).then_some(url)
+}
+
+/// Opens a new Code session in the Claude desktop app with `text` filled in.
+/// Fails when the app is not installed or the text is too long for a link.
+pub fn open_new_session(text: &str) -> Result<(), String> {
+    let url = new_session_url(text).ok_or("the text is too long for a link")?;
+    #[cfg(target_os = "macos")]
+    open_claude_app()?;
+    // Without a handler Windows asks which app should open the link.
+    #[cfg(windows)]
+    if !win::has_url_handler("claude") {
+        return Err("the Claude app is not installed".into());
+    }
+    open_url(&url)
 }
 
 /// `/Applications/iTerm.app/Contents/MacOS/iTerm2` gives `/Applications/iTerm.app`.
@@ -375,6 +414,12 @@ mod tests {
         assert!(!safe_id(""));
         assert!(!safe_id("a b"));
         assert!(!safe_id("a?b"));
+        assert_eq!(url_encode("Fix it, please & thanks!"), "Fix%20it%2C%20please%20%26%20thanks%21");
+        assert_eq!(url_encode("a-b_c.d~e\nf"), "a-b_c.d~e%0Af");
+        assert_eq!(new_session_url("héllo?").as_deref(), Some("claude://code/new?q=h%C3%A9llo%3F"));
+        assert!(new_session_url(&"a".repeat(MAX_NEW_SESSION_TEXT)).is_some());
+        assert!(new_session_url(&"a".repeat(MAX_NEW_SESSION_TEXT + 1)).is_none(), "the app would cut it");
+        assert!(new_session_url(&"é".repeat(3000)).is_none(), "the link would be too long");
     }
 
     #[test]

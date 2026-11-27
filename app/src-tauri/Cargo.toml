@@ -24,6 +24,11 @@ tiny_http = "0.12"
 sysinfo = { version = "0.37", default-features = false, features = ["system"] }
 imagesize = "0.14"
 base64 = "0.22"
+arboard = { version = "3.7", default-features = false }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication", "NSResponder"] }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.60", features = [

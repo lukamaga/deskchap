@@ -113,7 +113,12 @@ def main():
         name, _, value = line.partition(":")
         assert name.strip() == "X-Tamagent-Token" and len(value.strip()) == 64, "unexpected token file"
         auth = {"X-Tamagent-Token": value.strip()}
-        print("ok   token file written")
+        key = (home / ".tamagent" / "outbox-key").read_text().strip()
+        assert len(key) == 64 and key != value.strip(), "unexpected outbox key file"
+        if os.name != "nt":
+            for f in ("hook-header", "outbox-key"):
+                assert (home / ".tamagent" / f).stat().st_mode & 0o777 == 0o600, f"{f} is not 0600"
+        print("ok   token and outbox key files written")
 
         assert request(base, "GET", "/state")[0] == 401
         assert request(base, "GET", "/state", headers={**auth, "Origin": "https://example.com"})[0] == 403
@@ -142,6 +147,13 @@ def main():
         hook("Stop")
         wait_for("running again after Stop", lambda: state()["pet"]["state"] == "running")
         print("ok   Stop clears waiting")
+
+        assert request(base, "GET", "/outbox?session=smoke-registry")[0] == 401
+        code, body = request(base, "GET", "/outbox?session=smoke-registry", headers=auth)
+        assert code == 200 and body == {"key": key, "messages": []}, (code, body)
+        assert request(base, "GET", "/outbox?session=no%20such", headers=auth)[0] == 400
+        assert request(base, "POST", "/outbox?session=smoke-registry", {"text": "hi"}, auth)[0] == 405
+        print("ok   /outbox answers the key and an empty list, refuses a missing token (401), a bad id (400) and POST (405)")
 
         assert request(base, "POST", "/config", {"size": 100}, auth)[0] == 204
         wait_for("size 100 from /config", lambda: state()["settings"]["size"] == 100)

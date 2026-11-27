@@ -1,5 +1,6 @@
 {
-  "description": "Send Claude Code events to the Tamagent desktop pet. All hooks are async, so Claude Code never waits for them or reads their output.",
+  "description": "Send Claude Code events to the Tamagent desktop pet, and submit text from its compose window as your prompt. The command hooks are async, so Claude Code never waits for them or reads their output.",
+  "modules": ["./register.ts"],
   "hooks": {
     "SessionStart": [
       {

@@ -1,10 +1,14 @@
-//! The local HTTP server on 127.0.0.1. It takes hook events and plugin config and
-//! never answers with a hook decision.
+//! The local HTTP server on 127.0.0.1. It takes hook events and plugin config,
+//! hands compose messages to the plugin's mod and never answers with a hook decision.
 //!
-//! `/hook`, `/config` and `/state` need the `X-Tamagent-Token` header. The app
+//! `/hook`, `/config`, `/state` and `/outbox` need the `X-Tamagent-Token` header. The app
 //! writes it to `~/.tamagent/hook-header` (mode 0600) at start, and the plugin
 //! scripts send that file with `curl -H @file`, so other users on the machine
 //! cannot read the state or post events.
+//!
+//! `/outbox` replies also carry the outbox key from `~/.tamagent/outbox-key`. The
+//! mod never sends it and submits text only from a reply with that key, so a
+//! program that holds the port while the app does not cannot add text to a session.
 
 use serde_json::{json, Value};
 use std::io::{Read, Write};
@@ -15,6 +19,9 @@ pub const DEFAULT_PORT: u16 = 47823;
 /// emit.sh sends only a few fields, so real bodies are well below this.
 pub const MAX_BODY: usize = 64 * 1024;
 pub const TOKEN_HEADER: &str = "X-Tamagent-Token";
+/// The files the app writes at start, in `~/.tamagent`.
+pub const TOKEN_FILE: &str = "hook-header";
+pub const KEY_FILE: &str = "outbox-key";
 /// tiny_http reads bodies up to this size before it hands out the request.
 /// Bigger ones are read from the socket, so they get their own thread.
 const BUFFERED_BODY: usize = 1024;
@@ -24,6 +31,8 @@ pub trait Backend: Send + Sync {
     fn hook(&self, event: Value);
     fn config(&self, body: Value);
     fn state(&self) -> Value;
+    /// Returns and removes the messages queued for a session, as a JSON array.
+    fn outbox(&self, session: &str) -> Value;
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -71,8 +80,8 @@ pub fn new_token() -> String {
         .collect()
 }
 
-/// Writes `X-Tamagent-Token: <token>` to `path`, readable by this user only.
-pub fn write_token_file(path: &Path, token: &str) -> std::io::Result<()> {
+/// Writes `text` to `path` through a temporary file, readable by this user only.
+pub fn write_private_file(path: &Path, text: &str) -> std::io::Result<()> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
@@ -83,9 +92,15 @@ pub fn write_token_file(path: &Path, token: &str) -> std::io::Result<()> {
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut opts, 0o600);
     let mut f = opts.open(&tmp)?;
-    f.write_all(format!("{TOKEN_HEADER}: {token}\n").as_bytes())?;
+    f.write_all(text.as_bytes())?;
     drop(f);
     std::fs::rename(&tmp, path)
+}
+
+/// The value of `name` in the query string of `url`, as it is (not decoded).
+fn query_param<'a>(url: &'a str, name: &str) -> Option<&'a str> {
+    let (_, query) = url.split_once('?')?;
+    query.split('&').find_map(|pair| pair.strip_prefix(name)?.strip_prefix('='))
 }
 
 /// Compares in constant time for equal lengths.
@@ -95,12 +110,15 @@ fn same_token(a: &str, b: &str) -> bool {
 
 /// The request router, without any I/O. `body` is `None` when it was too big.
 /// `token_ok` is false when the request lacks the right `X-Tamagent-Token`.
+/// `key` is the outbox key; without one (no token or key file) `/outbox` answers 503.
+#[allow(clippy::too_many_arguments)]
 pub fn route(
     method: &str,
     url: &str,
     has_origin: bool,
     host_ok: bool,
     token_ok: bool,
+    key: Option<&str>,
     body: Option<&[u8]>,
     app: &dyn Backend,
 ) -> Reply {
@@ -108,13 +126,20 @@ pub fn route(
         return Reply::empty(403);
     }
     let path = url.split('?').next().unwrap_or("");
-    if !token_ok && matches!(path, "/hook" | "/config" | "/state") {
+    if !token_ok && matches!(path, "/hook" | "/config" | "/state" | "/outbox") {
         return Reply::empty(401);
     }
     let Some(body) = body else { return Reply::empty(413) };
     match (method, path) {
         ("GET", "/health") => Reply::json(200, json!({"name": "tamagent", "version": env!("CARGO_PKG_VERSION")})),
         ("GET", "/state") => Reply::json(200, app.state()),
+        ("GET", "/outbox") => {
+            match (key, query_param(url, "session").filter(|id| crate::sessions::valid_hook_id(id))) {
+                (None, _) => Reply::empty(503),
+                (Some(key), Some(id)) => Reply::json(200, json!({"key": key, "messages": app.outbox(id)})),
+                (Some(_), None) => Reply::empty(400),
+            }
+        }
         ("POST", "/hook") | ("POST", "/config") => {
             let Ok(v) = serde_json::from_slice::<Value>(body) else { return Reply::empty(400) };
             if path == "/hook" {
@@ -124,7 +149,7 @@ pub fn route(
             }
             Reply::empty(204)
         }
-        (_, "/health" | "/state" | "/hook" | "/config") => Reply::empty(405),
+        (_, "/health" | "/state" | "/hook" | "/config" | "/outbox") => Reply::empty(405),
         _ => Reply::empty(404),
     }
 }
@@ -141,7 +166,7 @@ fn body_on_socket(req: &tiny_http::Request) -> bool {
     }
 }
 
-fn handle(mut req: tiny_http::Request, app: &dyn Backend, token: Option<&str>) {
+fn handle(mut req: tiny_http::Request, app: &dyn Backend, token: Option<&str>, key: Option<&str>) {
     let has_origin = header(&req, "Origin").is_some();
     let host_ok = host_allowed(header(&req, "Host"));
     let token_ok = match token {
@@ -157,7 +182,7 @@ fn handle(mut req: tiny_http::Request, app: &dyn Backend, token: Option<&str>) {
             || req.as_reader().take(MAX_BODY as u64 + 1).read_to_end(&mut buf).is_ok() && buf.len() <= MAX_BODY);
     let method = req.method().as_str().to_string();
     let url = req.url().to_string();
-    let reply = route(&method, &url, has_origin, host_ok, token_ok, body_ok.then_some(buf.as_slice()), app);
+    let reply = route(&method, &url, has_origin, host_ok, token_ok, key, body_ok.then_some(buf.as_slice()), app);
     let response = match reply.body {
         Some(b) => tiny_http::Response::from_string(b)
             .with_status_code(reply.status)
@@ -171,31 +196,39 @@ fn handle(mut req: tiny_http::Request, app: &dyn Backend, token: Option<&str>) {
 /// A request whose body is still on the socket gets its own thread, so a client
 /// that stops sending cannot stall the others.
 ///
-/// After the bind succeeds, a new token is written to `token_file`. Without a
-/// token file, or when it cannot be written, requests are not checked.
-pub fn start(port: u16, app: Arc<dyn Backend>, token_file: Option<&Path>) -> Result<(), String> {
+/// After the bind succeeds, a new outbox key and then a new token are written to
+/// `dir` (`KEY_FILE`, `TOKEN_FILE`), the key first, so a mod that reads the new
+/// token also finds the new key. Without `dir`, or when the token cannot be
+/// written, requests are not checked. Without a token or a key `/outbox` answers 503.
+pub fn start(port: u16, app: Arc<dyn Backend>, dir: Option<&Path>) -> Result<(), String> {
     let server = tiny_http::Server::http(("127.0.0.1", port)).map_err(|e| e.to_string())?;
-    let token: Option<Arc<str>> = token_file.and_then(|path| {
-        let token = new_token();
-        match write_token_file(path, &token) {
-            Ok(()) => Some(Arc::from(token)),
+    let write = |name: &str, text: String, value: String, failed: &str| {
+        let path = dir?.join(name);
+        match write_private_file(&path, &text) {
+            Ok(()) => Some(Arc::<str>::from(value)),
             Err(e) => {
-                eprintln!("tamagent: cannot write {}, local requests are not checked: {e}", path.display());
+                eprintln!("tamagent: cannot write {}, {failed}: {e}", path.display());
                 None
             }
         }
-    });
+    };
+    let key = new_token();
+    let key = write(KEY_FILE, format!("{key}\n"), key, "text cannot reach a session");
+    let token = new_token();
+    let token = write(TOKEN_FILE, format!("{TOKEN_HEADER}: {token}\n"), token, "local requests are not checked");
+    // Without a token anyone could fetch the outbox.
+    let key = key.filter(|_| token.is_some());
     std::thread::Builder::new()
         .name("tamagent-http".into())
         .spawn(move || {
             for req in server.incoming_requests() {
                 if body_on_socket(&req) {
-                    let (app, token) = (app.clone(), token.clone());
+                    let (app, token, key) = (app.clone(), token.clone(), key.clone());
                     let _ = std::thread::Builder::new()
                         .name("tamagent-http-body".into())
-                        .spawn(move || handle(req, app.as_ref(), token.as_deref()));
+                        .spawn(move || handle(req, app.as_ref(), token.as_deref(), key.as_deref()));
                 } else {
-                    handle(req, app.as_ref(), token.as_deref());
+                    handle(req, app.as_ref(), token.as_deref(), key.as_deref());
                 }
             }
         })
@@ -213,6 +246,7 @@ mod tests {
     struct Mock {
         hooks: Mutex<Vec<Value>>,
         configs: Mutex<Vec<Value>>,
+        polls: Mutex<Vec<String>>,
     }
     impl Backend for Mock {
         fn hook(&self, v: Value) {
@@ -224,31 +258,67 @@ mod tests {
         fn state(&self) -> Value {
             json!({"pet": {"state": "idle"}})
         }
+        fn outbox(&self, session: &str) -> Value {
+            self.polls.lock().unwrap().push(session.to_string());
+            json!([])
+        }
     }
 
     #[test]
     fn router() {
         let m = Mock::default();
-        let r = route("GET", "/health", false, true, true, Some(b""), &m);
+        let r = route("GET", "/health", false, true, true, Some("k"), Some(b""), &m);
         assert_eq!(r.status, 200);
         assert_eq!(r.body.unwrap(), r#"{"name":"tamagent","version":"0.1.2"}"#);
-        assert_eq!(route("GET", "/health", true, true, true, Some(b""), &m).status, 403);
-        assert_eq!(route("GET", "/health", false, false, true, Some(b""), &m).status, 403);
-        assert_eq!(route("POST", "/hook", false, true, true, None, &m).status, 413);
-        assert_eq!(route("POST", "/hook", false, true, true, Some(br#"{"a":1}"#), &m), Reply::empty(204));
-        assert_eq!(route("POST", "/hook?x=1", false, true, true, Some(b"not json"), &m).status, 400);
-        assert_eq!(route("POST", "/config", false, true, true, Some(br#"{"size":96}"#), &m).status, 204);
-        assert_eq!(route("GET", "/hook", false, true, true, Some(b""), &m).status, 405);
-        assert_eq!(route("GET", "/nope", false, true, true, Some(b""), &m).status, 404);
-        assert_eq!(route("GET", "/state", false, true, true, Some(b""), &m).status, 200);
+        assert_eq!(route("GET", "/health", true, true, true, Some("k"), Some(b""), &m).status, 403);
+        assert_eq!(route("GET", "/health", false, false, true, Some("k"), Some(b""), &m).status, 403);
+        assert_eq!(route("POST", "/hook", false, true, true, Some("k"), None, &m).status, 413);
+        assert_eq!(route("POST", "/hook", false, true, true, Some("k"), Some(br#"{"a":1}"#), &m), Reply::empty(204));
+        assert_eq!(route("POST", "/hook?x=1", false, true, true, Some("k"), Some(b"not json"), &m).status, 400);
+        assert_eq!(route("POST", "/config", false, true, true, Some("k"), Some(br#"{"size":96}"#), &m).status, 204);
+        assert_eq!(route("GET", "/hook", false, true, true, Some("k"), Some(b""), &m).status, 405);
+        assert_eq!(route("GET", "/nope", false, true, true, Some("k"), Some(b""), &m).status, 404);
+        assert_eq!(route("GET", "/state", false, true, true, Some("k"), Some(b""), &m).status, 200);
         // Without the token: only /health answers.
-        assert_eq!(route("GET", "/health", false, true, false, Some(b""), &m).status, 200);
-        for (method, path) in [("POST", "/hook"), ("POST", "/config"), ("GET", "/state"), ("GET", "/hook")] {
-            assert_eq!(route(method, path, false, true, false, Some(b"{}"), &m).status, 401, "{method} {path}");
+        assert_eq!(route("GET", "/health", false, true, false, Some("k"), Some(b""), &m).status, 200);
+        for (method, path) in
+            [("POST", "/hook"), ("POST", "/config"), ("GET", "/state"), ("GET", "/hook"), ("GET", "/outbox?session=s")]
+        {
+            assert_eq!(
+                route(method, path, false, true, false, Some("k"), Some(b"{}"), &m).status,
+                401,
+                "{method} {path}"
+            );
         }
-        assert_eq!(route("GET", "/state", true, true, false, Some(b""), &m).status, 403, "Origin is checked first");
+        assert_eq!(
+            route("GET", "/state", true, true, false, Some("k"), Some(b""), &m).status,
+            403,
+            "Origin is checked first"
+        );
         assert_eq!(m.hooks.lock().unwrap().len(), 1);
         assert_eq!(m.configs.lock().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn outbox_route() {
+        let m = Mock::default();
+        let r = route("GET", "/outbox?session=abc-1_2", false, true, true, Some("k"), Some(b""), &m);
+        assert_eq!(r, Reply::json(200, json!({"key": "k", "messages": []})));
+        // No token or key file: no outbox, and the poll is not recorded.
+        assert_eq!(route("GET", "/outbox?session=s3", false, true, true, None, Some(b""), &m).status, 503);
+        assert_eq!(route("GET", "/outbox?x=1&session=s2", false, true, true, Some("k"), Some(b""), &m).status, 200);
+        for bad in ["/outbox", "/outbox?session=", "/outbox?session=a%20b", "/outbox?session=a/b", "/outbox?sessions=a"]
+        {
+            assert_eq!(route("GET", bad, false, true, true, Some("k"), Some(b""), &m).status, 400, "{bad}");
+        }
+        let long = format!("/outbox?session={}", "a".repeat(129));
+        assert_eq!(route("GET", &long, false, true, true, Some("k"), Some(b""), &m).status, 400);
+        // No way to add messages over HTTP.
+        assert_eq!(route("POST", "/outbox?session=s", false, true, true, Some("k"), Some(b"{}"), &m).status, 405);
+        assert_eq!(*m.polls.lock().unwrap(), ["abc-1_2", "s2"]);
+        assert_eq!(query_param("/x?a=1&b=2", "b"), Some("2"));
+        assert_eq!(query_param("/x?ab=1", "a"), None);
+        assert_eq!(query_param("/x", "a"), None);
     }
 
     #[test]
@@ -261,9 +331,9 @@ mod tests {
 
         let dir = std::env::temp_dir().join(format!("tamagent-token-{}", std::process::id()));
         let path = dir.join("hook-header");
-        write_token_file(&path, "t1").unwrap();
-        write_token_file(&path, &a).unwrap();
-        assert_eq!(std::fs::read_to_string(&path).unwrap(), format!("X-Tamagent-Token: {a}\n"));
+        write_private_file(&path, "t1").unwrap();
+        write_private_file(&path, &a).unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), a);
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
@@ -299,15 +369,23 @@ mod tests {
         // Find a free port, then serve on it.
         let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
         let dir = std::env::temp_dir().join(format!("tamagent-socket-{}", std::process::id()));
-        let file = dir.join("hook-header");
-        start(port, m.clone(), Some(&file)).unwrap();
-        let header_line = std::fs::read_to_string(&file).unwrap();
+        start(port, m.clone(), Some(&dir)).unwrap();
+        let header_line = std::fs::read_to_string(dir.join(TOKEN_FILE)).unwrap();
+        let key = std::fs::read_to_string(dir.join(KEY_FILE)).unwrap();
         std::fs::remove_dir_all(&dir).unwrap();
         let secret = header_line.trim().strip_prefix("X-Tamagent-Token: ").unwrap().to_string();
+        let key = key.strip_suffix('\n').unwrap();
+        assert!(key.len() == 64 && key != secret);
         let with_secret = |r: &str| r.replace("secret", &secret);
-        // The port is taken now: no second token file is written.
-        assert!(start(port, m.clone(), Some(&file)).is_err());
-        assert!(!file.exists());
+        // The port is taken now: no second token or key file is written.
+        assert!(start(port, m.clone(), Some(&dir)).is_err());
+        assert!(!dir.exists());
+        let o = raw(
+            port,
+            with_secret("GET /outbox?session=s HTTP/1.1\r\nHost: 127.0.0.1\r\nX-Tamagent-Token: secret\r\nConnection: close\r\n\r\n")
+                .as_bytes(),
+        );
+        assert!(o.starts_with("HTTP/1.1 200") && o.ends_with(&format!(r#"{{"key":"{key}","messages":[]}}"#)), "{o}");
         let ok = raw(port, b"GET /health HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n");
         assert!(ok.starts_with("HTTP/1.1 200"), "{ok}");
         assert!(ok.contains(r#"{"name":"tamagent","version":"0.1.2"}"#));

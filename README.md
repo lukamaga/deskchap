@@ -22,6 +22,7 @@
   <a href="#quick-start">Quick start</a> ·
   <a href="#how-it-works">How it works</a> ·
   <a href="#settings">Settings</a> ·
+  <a href="#write-and-speak-to-claude">Write and speak</a> ·
   <a href="#your-own-pet">Your own pet</a> ·
   <a href="#privacy-and-security">Privacy</a> ·
   <a href="#troubleshooting">Troubleshooting</a> ·
@@ -48,9 +49,10 @@ Pets use the Codex pet format. Four pets ship with Tamagent, all drawn for this 
 | **Every session counts** | Terminal sessions, the Claude desktop app and the VS Code extension. The app reads Claude Code's session registry once a second and takes hook events as they happen. |
 | **One pet, the most urgent state** | With several sessions, the pet shows the one that matters most: waiting for you, then working, then failed, then done. The bubble names the session and adds `+N` when other sessions also need attention. |
 | **Click to jump** | A click opens the session that needs you: a `claude://` link for the desktop app, a `vscode://` link for VS Code, the terminal window for a CLI session. |
+| **Write or speak** | Hover the pet for Write, Speak and Menu. Type or dictate a prompt and send it to any session, or start a new one. |
 | **Codex pets** | Any Codex pet works, version 1 or 2. Version 2 pets follow the cursor with their eyes in 16 directions. |
-| **Stays out of the way** | Transparent, always on top, never takes focus, not in the Dock or taskbar. Clicks next to the pet go to the window underneath. By default it shows only while Claude runs. |
-| **Watches, never acts** | The hooks are async, so Claude Code never waits for the pet and never reads its output. The pet cannot approve a tool or write into a session. |
+| **Stays out of the way** | Transparent, always on top, not in the Dock or taskbar. The pet never takes focus; only the compose window does, when you open it. Clicks next to the pet go to the window underneath. By default it shows only while Claude runs. |
+| **Acts only when you ask** | The hooks are async, so Claude Code never waits for the pet and never reads its output. The pet cannot approve a tool. Text reaches a session only when you send it from the compose window. |
 | **Local only** | The app listens on `127.0.0.1`, takes events only with its token and refuses requests from web pages. The hooks send four fields, never your prompts. No telemetry, no accounts. |
 | **Installs itself** | On the first session start the plugin downloads the app for your system from GitHub Releases, checks its SHA-256 and starts it. |
 
@@ -79,7 +81,7 @@ The full contract, with every rule and number, is in [docs/architecture.md](docs
 
 You need:
 
-- Claude Code 2.1.271 or later, for the settings rows in `/config`.
+- Claude Code 2.1.271 or later, for the settings rows in `/config`. Sending text from the pet straight into a session needs 2.1.287 or later; older versions get it on the clipboard.
 - macOS 11 or later, or Windows 10 or 11 with the WebView2 runtime (part of Windows 11 and of current Windows 10). This is the app's minimum; Claude Code has its own system requirements.
 - On Windows, Git for Windows. Claude Code runs hooks with its Git Bash, and the plugin scripts need it. Without it the hooks do nothing and show no error.
 
@@ -148,6 +150,26 @@ The menu, the bubble and the size window are in English.
 
 **With Claude** (the default) shows the pet while Claude runs: the Claude desktop app or a Claude Code session in a terminal, also one installed with npm. The pet stays while the Claude app is open, even with its window closed or minimized, and hides when Claude quits. **Always** keeps it on screen.
 
+## Write and speak to Claude
+
+Hover the pet and a small bar shows under it:
+
+| Button | What it does |
+|---|---|
+| **Write** (pencil) | Opens a small compose window under the pet. |
+| **Speak** (microphone) | Opens it and starts the system dictation: Dictation on macOS, voice typing (Win+H) on Windows. |
+| **Menu** (chevron) | The same menu as a right-click. |
+
+In the compose window, **To:** picks the session; the default is the one a click would open. Enter sends, Shift+Enter adds a line, Escape closes, and the microphone button starts dictation again. The text arrives as your own prompt and runs when the session is idle.
+
+| Target | How the text gets there |
+|---|---|
+| A session with Claude Code 2.1.287 or later (the Claude desktop app has it) | The plugin's hooks module fetches it from the app once a second and submits it. The bubble shows `Sent · my-app`. |
+| A session with an older Claude Code | The app copies the text to the clipboard and opens the session. The bubble shows `Copied · paste in my-app`; paste it there. |
+| **New session** | A new Code session opens in the Claude desktop app with the text filled in; press Enter there. Without the desktop app, or when the text is too long for a link, it goes to the clipboard (`Copied`). |
+
+Dictation is part of the system and free. On macOS, if Dictation is off, macOS offers to turn it on; the switch is in **System Settings** > **Keyboard** > **Dictation**.
+
 ## Pets
 
 <p align="center">
@@ -208,9 +230,9 @@ A click opens the session that needs you most: the one waiting longest, else the
 - **Everything stays on your machine.** The only network request is the plugin's download of the app from GitHub Releases, over HTTPS.
 - **Four fields, no prompts.** Claude Code gives each hook the full event, with your prompt or the tool input. `emit.sh` posts only the event name, the session id, the folder and the notification type. The rest never leaves the script. The app keeps these fields in memory only.
 - **Loopback only.** The app listens on `127.0.0.1:47823`. It refuses any request with an `Origin` header, so web pages cannot talk to it, and any `Host` other than `127.0.0.1`, `localhost` or `[::1]`, which blocks DNS rebinding. A request without `Host` is accepted, since browsers always send one. Bodies over 64 KiB are refused.
-- **A token for the hooks.** At every start the app writes a new random token to `~/.tamagent/hook-header`, readable only by you: file mode 0600 on macOS, your user profile folder on Windows. `/hook`, `/config` and `/state` answer 401 without it; only `/health` is open. The scripts hand the file to `curl`, so the token never shows in the process list. Other users on the machine cannot read your sessions or send events.
-- **The pet cannot act.** The hooks are async: Claude Code does not wait for them and does not read their output. Neither the pet nor another program on its port can approve a tool or add text to a session.
-- **Minimal reading.** The app reads `~/.claude/sessions/*.json` (or `$CLAUDE_CONFIG_DIR/sessions`) and never the `*.key` files next to them. On macOS it counts only sessions whose process runs as you. It writes its own `settings.json`, the token file and the webview's cache, and with Launch at login a LaunchAgent (macOS) or a Run registry value (Windows).
+- **A token for the hooks.** At every start the app writes a new random token to `~/.tamagent/hook-header`, readable only by you: file mode 0600 on macOS, your user profile folder on Windows. `/hook`, `/config`, `/state` and `/outbox` answer 401 without it; only `/health` is open. The scripts hand the file to `curl`, so the token never shows in the process list. Other users on the machine cannot read your sessions, your compose text or send events.
+- **The pet cannot act on its own.** The hooks are async: Claude Code does not wait for them and does not read their output, so nothing can approve a tool. Text reaches a session only from the compose window. The hooks module submits it only from a reply that carries a second secret, `~/.tamagent/outbox-key`, which it reads from the file and never sends. Another program on the port cannot add text to a session.
+- **Minimal reading.** The app reads `~/.claude/sessions/*.json` (or `$CLAUDE_CONFIG_DIR/sessions`) and never the `*.key` files next to them. On macOS it counts only sessions whose process runs as you. It writes its own `settings.json`, the token and outbox key files and the webview's cache, and with Launch at login a LaunchAgent (macOS) or a Run registry value (Windows).
 - **No telemetry.** No analytics, no accounts, no update checks.
 - **Checked downloads.** The plugin checks the app against `SHA256SUMS` from the same release. That catches a broken download; it does not prove who published the release.
 
@@ -303,12 +325,13 @@ TAMAGENT_APP="$PWD/app/src-tauri/target/release/bundle/macos/Tamagent.app" claud
 .claude-plugin/marketplace.json   the repository as a Claude Code marketplace
 plugin/                           the Claude Code plugin
   .claude-plugin/                 plugin.json (userConfig: pet, size, show) and icon.png
-  hooks/hooks.json                8 async command hooks
+  hooks/hooks.json                8 async command hooks and the hooks module
+  hooks/register.ts               submits text from the compose window as your prompt
   scripts/emit.sh                 posts a hook event to the app
   scripts/start.sh                starts, downloads and configures the app
 app/                              the desktop app (Tauri 2)
-  src/                            the pet window: plain HTML, CSS and JS
-  src-tauri/src/                  Rust: server, sessions, pets, settings, window, menu, click routing
+  src/                            the pet, compose and size windows: plain HTML, CSS and JS
+  src-tauri/src/                  Rust: server, sessions, pets, settings, window, menu, click routing, compose
 pets/tama/                        the default pet (CC0), bundled with the app and built into it
 assets/brand/                     app icon, tray icons, tama.svg, palette
 tools/make_tama.py                draws Tama, the brand art and the previews
@@ -335,6 +358,7 @@ The plugin and the art, from the repository root:
 
 ```sh
 sh tests/plugin/run.sh              # hook script tests under sh, dash and bash
+python3 tests/plugin/mod_e2e.py     # the hooks module in a real session against a stub app
 claude plugin validate --strict ./plugin
 claude plugin validate --strict .
 python3 tools/make_tama.py          # rebuild Tama, the brand art and the previews (Pillow)
@@ -354,6 +378,7 @@ To report a bug or propose a change, see [CONTRIBUTING.md](CONTRIBUTING.md).
 - **The desktop app link may change.** `claude://code/continue` is not documented by Anthropic. A Claude update may change or remove it, and then a click may open Claude without the session.
 - **Not notarized.** The macOS builds are signed ad hoc and not notarized, and the Windows builds are not signed. A copy you download in a browser shows a Gatekeeper or SmartScreen warning; [Install the app by hand](#install-the-app-by-hand) shows how to open it.
 - **Displays of different scale.** With such a setup, the pet can come back on another display after a restart.
+- **Sent is not a receipt.** `Sent` means the session's hooks module took the text. Tamagent does not see whether Claude Code then ran it.
 
 ## Roadmap
 
@@ -361,7 +386,6 @@ To report a bug or propose a change, see [CONTRIBUTING.md](CONTRIBUTING.md).
 |---|---|
 | **Eyes on the typing caret** | The pet looks at the text caret while you type, not only at the mouse. |
 | **Answer permission prompts from the pet** | Approve or deny with an explicit click on the bubble. This needs a hook that waits for the answer. |
-| **Send a message to a session** | A short reply to a waiting session, typed into the pet. |
 | **petdex catalogue** | Browse and install pets that others share. |
 | **Windows polish** | Hooks without Git Bash, no Alt+Tab entry, the pet on every virtual desktop, tests on real hardware. |
 | **Linux** | The app on Linux desktops. |

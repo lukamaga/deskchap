@@ -1,4 +1,4 @@
-// Tamagent pet window: sprite renderer, bubble, click, drag and look directions.
+// Tamagent pet window: sprite renderer, bubble, hover bar, click, drag and look directions.
 // The Rust side owns the state; this file only draws it.
 "use strict";
 
@@ -45,14 +45,18 @@ const BASE_LOOPS = { idle: Infinity, waiting: Infinity, running: Infinity, faile
 const LOOK_DEAD_ZONE = 0.6; // times the pet width, around the pet centre
 const LOOK_TIMEOUT_MS = 1200;
 const DRAG_THRESHOLD_PX = 4;
+const BAR_HIDE_MS = 1500; // the bar fades out this long after the cursor left
+const BAR_FADE_MS = 180;
 
 const petEl = document.getElementById("pet");
 const bubbleEl = document.getElementById("bubble");
 const bubbleTextEl = bubbleEl.querySelector(".text");
 const bubbleCountEl = bubbleEl.querySelector(".count");
+const barEl = document.getElementById("bar");
+const barButtons = [...barEl.querySelectorAll("button")];
 const reducedQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
 
-const view = { pet: null, size: 120, bbox: null };
+const view = { pet: null, size: 120, bbox: null, barSpace: 36 };
 const state = {
   base: "idle",
   token: 0,
@@ -176,11 +180,21 @@ function petRect() {
   const w = view.size;
   const h = petHeight();
   const left = (window.innerWidth - w) / 2;
-  const top = window.innerHeight - h;
+  const top = window.innerHeight - view.barSpace - h;
   const b = view.bbox || { x: 0, y: 0, w: CELL_W, h: CELL_H };
   const s = w / CELL_W;
   const pad = 4;
   return { x: left + b.x * s - pad, y: top + b.y * s - pad, w: b.w * s + 2 * pad, h: b.h * s + 2 * pad };
+}
+
+/** Window-relative rect of the bar, from the bottom of the pet rect, so the gap counts too. */
+function barRect() {
+  const pr = petRect();
+  const w = barEl.offsetWidth;
+  const h = barEl.offsetHeight;
+  const top = Math.round(Math.min(pr.y + pr.h + 2, window.innerHeight - h - 2));
+  const from = Math.min(top, pr.y + pr.h);
+  return { x: (window.innerWidth - w) / 2, y: from, w, h: top + h - from, top };
 }
 
 function layout() {
@@ -193,6 +207,11 @@ function layout() {
     const top = Math.max(2, Math.round(pr.y + 2 - h));
     bubbleEl.style.top = `${top}px`;
     rects.push({ x: (window.innerWidth - w) / 2, y: top, w, h });
+  }
+  if (!barEl.hidden) {
+    const { top, ...rect } = barRect();
+    barEl.style.top = `${top}px`;
+    rects.push(rect);
   }
   if (view.pet) invoke("set_hit_rects", { rects }).catch(() => {});
 }
@@ -246,6 +265,8 @@ async function loadPet() {
   root.setProperty("--pet-w", `${view.size}px`);
   root.setProperty("--pet-h", `${petHeight()}px`);
   root.setProperty("--rows-pct", `${info.pet.rows * 100}%`);
+  view.barSpace = info.barSpace ?? view.barSpace;
+  root.setProperty("--bar-space", `${view.barSpace}px`);
   petEl.style.backgroundImage = `url("${info.atlas}")`;
   petEl.classList.toggle("pixel", !!info.pet.pixelArt);
   petEl.setAttribute("aria-label", info.pet.displayName);
@@ -258,7 +279,7 @@ async function loadPet() {
 function onCursor({ x, y }) {
   if (!view.pet || view.pet.version !== 2) return;
   const dx = x - window.innerWidth / 2;
-  const dy = y - (window.innerHeight - petHeight() / 2);
+  const dy = y - (window.innerHeight - view.barSpace - petHeight() / 2);
   let look = null;
   if (Math.hypot(dx, dy) > LOOK_DEAD_ZONE * view.size) {
     let angle = (Math.atan2(dx, -dy) * 180) / Math.PI; // from up, clockwise
@@ -275,6 +296,68 @@ function onCursor({ x, y }) {
     update();
   }
 }
+
+// ---- Hover bar: Write, Speak, Menu ------------------------------------------
+
+let barTimer = 0;
+let barLeaving = false;
+
+function within(p, r) {
+  return p.x >= r.x && p.y >= r.y && p.x < r.x + r.w && p.y < r.y + r.h;
+}
+
+function showBar() {
+  clearTimeout(barTimer);
+  barLeaving = false;
+  barEl.classList.remove("out");
+  if (barEl.hidden) {
+    barEl.hidden = false;
+    layout();
+  }
+}
+
+/** Starts the fade-out unless it is already on its way. */
+function leaveBar() {
+  if (barEl.hidden || barLeaving) return;
+  barLeaving = true;
+  barTimer = setTimeout(() => {
+    barEl.classList.add("out");
+    barTimer = setTimeout(hideBar, reduced() ? 0 : BAR_FADE_MS);
+  }, BAR_HIDE_MS);
+}
+
+function hideBar() {
+  clearTimeout(barTimer);
+  barLeaving = false;
+  barEl.classList.remove("out");
+  barButtons.forEach((b) => b.classList.remove("hot"));
+  if (!barEl.hidden) {
+    barEl.hidden = true;
+    layout();
+  }
+}
+
+/**
+ * The cursor over the hit rects, from Rust, or null when it left them and while
+ * the pet is dragged. The webview may not get mouse moves while the window is
+ * not focused.
+ */
+function onHover(p) {
+  const overBar = !!p && !barEl.hidden && within(p, barRect());
+  if (p && !state.drag && (overBar || within(p, petRect()))) showBar();
+  else leaveBar();
+  for (const b of barButtons) {
+    const r = b.getBoundingClientRect();
+    b.classList.toggle("hot", overBar && within(p, { x: r.left, y: r.top, w: r.width, h: r.height }));
+  }
+}
+
+barEl.addEventListener("click", (e) => {
+  const action = e.target.closest("button")?.dataset.action;
+  if (action === "write") invoke("open_compose", { dictate: false }).catch(() => {});
+  if (action === "speak") invoke("open_compose", { dictate: true }).catch(() => {});
+  if (action === "menu") invoke("show_menu").catch(() => {});
+});
 
 // ---- Pointer: click, drag, menu -------------------------------------------
 
@@ -293,6 +376,7 @@ window.addEventListener("pointermove", (e) => {
   }
   if (Math.hypot(e.screenX - press.x, e.screenY - press.y) > DRAG_THRESHOLD_PX) {
     press.dragging = true;
+    hideBar();
     appWindow.startDragging().catch(() => {});
   }
 });
@@ -335,9 +419,13 @@ async function init() {
   await listen("cursor", (e) => onCursor(e.payload));
   await listen("drag-move", (e) => {
     state.drag = e.payload === "left" ? "running-left" : "running-right";
+    hideBar();
     update();
   });
+  await listen("hover", (e) => onHover(e.payload));
   await listen("drag-end", () => {
+    // The system drag takes the mouse, so the webview often never sees pointerup.
+    press = null;
     state.drag = null;
     update();
   });

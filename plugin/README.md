@@ -19,7 +19,21 @@ Requires Claude Code 2.1.271 or later. On Windows, Claude Code must run hooks wi
 - **On every event** (`scripts/emit.sh`): it posts four fields of the hook input to the app on `127.0.0.1`: `hook_event_name`, `session_id`, `cwd` and `notification_type`. Prompts, tool input and the rest stay in the script. Runs whose `CLAUDE_CODE_ENTRYPOINT` starts with `sdk` (`claude -p`, the Agent SDK) send nothing. Events: `SessionStart`, `UserPromptSubmit`, `PermissionRequest`, `Notification`, `PostToolUseFailure`, `Stop`, `StopFailure`, `SessionEnd`.
 - **Token.** The app writes a token header to `~/.tamagent/hook-header` (`%USERPROFILE%\.tamagent\hook-header` on Windows) at every start. Both scripts send that file with `curl -H @file`; without it the app answers 401.
 
-All hooks are async. Claude Code does not wait for them and does not read their output, so the app can never approve a tool or add text to a session. The scripts print nothing and always exit 0. `start.sh` clears `CLAUDE_CONFIG_DIR` before it launches the app, so the app always reads the same session folder. Nothing leaves your machine except the release download from GitHub.
+All command hooks are async. Claude Code does not wait for them and does not read their output, so the app can never approve a tool. The scripts print nothing and always exit 0. `start.sh` clears `CLAUDE_CONFIG_DIR` before it launches the app, so the app always reads the same session folder. Nothing leaves your machine except the release download from GitHub.
+
+## Send text to a session
+
+The pet has a compose window: click Write or Speak under the pet, type or dictate, and send. The plugin's hooks module, `hooks/register.ts`, delivers that text:
+
+- When a session starts, it begins to ask the app `GET /outbox?session=<id>` once a second, with the token from `~/.tamagent/hook-header` (`%USERPROFILE%\.tamagent\hook-header` on Windows).
+- The app's reply carries the outbox key from `~/.tamagent/outbox-key`. The module never sends that key and drops a reply without it, so another program on the port cannot add text to a session. After a 401 or a wrong key it reads both files again, since the app writes new ones at each start.
+- Each text the app returns is submitted to the session as your own prompt (`$.prompt.submit` with `asUser`), in order. It starts a turn of its own once the session is idle.
+- Only the compose window can queue text; the app's HTTP server has no way to add any. Errors are ignored quietly, for example while the app is not running.
+- Runs whose `CLAUDE_CODE_ENTRYPOINT` starts with `sdk` (`claude -p`, the Agent SDK) do not poll.
+
+This needs Claude Code 2.1.287 or later, which the Claude desktop app has. Older versions skip the module and run only the command hooks; the app then copies the text to the clipboard and opens the session, so you paste it there.
+
+The end-to-end test for the module runs a real interactive session against a stub app: `python3 tests/plugin/mod_e2e.py [path to claude]`. It skips when no Claude Code 2.1.287 or later is found.
 
 ## Settings
 

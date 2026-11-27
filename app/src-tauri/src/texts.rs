@@ -25,6 +25,15 @@ pub struct Texts {
     pub menu_hide: &'static str,
     pub menu_show_pet: &'static str,
     pub menu_quit: &'static str,
+    /// Bubble after a message went to a session's mod: "Sent · label".
+    pub sent: &'static str,
+    /// Bubble after the clipboard fallback: "Copied · paste in label", or "Copied".
+    pub copied: &'static str,
+    pub paste_in: &'static str,
+    /// The compose window's target for a new session.
+    pub new_session: &'static str,
+    pub message_empty: &'static str,
+    pub message_too_long: &'static str,
 }
 
 pub const EN: Texts = Texts {
@@ -52,6 +61,12 @@ pub const EN: Texts = Texts {
     menu_hide: "Hide for now",
     menu_show_pet: "Show pet",
     menu_quit: "Quit Tamagent",
+    sent: "Sent",
+    copied: "Copied",
+    paste_in: "paste in",
+    new_session: "New session",
+    message_empty: "Write a message first",
+    message_too_long: "Too long: 20000 characters at most",
 };
 
 /// The texts the app shows.

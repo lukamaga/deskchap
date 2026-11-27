@@ -37,6 +37,7 @@ flowchart LR
 | Install path, macOS | `$HOME/Applications/Tamagent.app` (`/Applications/Tamagent.app` is also found) |
 | Install path, Windows | `%LOCALAPPDATA%\Programs\Tamagent\Tamagent.exe` (`%LOCALAPPDATA%\Tamagent\Tamagent.exe`, where the NSIS setup installs, is also found) |
 | Token header file | `~/.tamagent/hook-header` (`%USERPROFILE%\.tamagent\hook-header` on Windows) |
+| Outbox key file | `~/.tamagent/outbox-key` (`%USERPROFILE%\.tamagent\outbox-key` on Windows) |
 | User pets folder | `~/.tamagent/pets/<id>/` |
 | App settings | `settings.json` in the app config folder: `~/Library/Application Support/com.lukamaga.tamagent/` on macOS, `%APPDATA%\com.lukamaga.tamagent\` on Windows |
 
@@ -46,8 +47,9 @@ Environment variables:
 |---|---|---|
 | `TAMAGENT_PORT` | app | Listen on this port instead of 47823. |
 | `CLAUDE_CONFIG_DIR` | app | Claude Code's config folder. The app reads `sessions/` inside it, else `~/.claude/sessions/`. `start.sh` clears it before it launches the app, so a start from a session reads the same folder as a start at login or by hand. |
-| `CLAUDE_CODE_ENTRYPOINT` | `emit.sh` | Set by Claude Code. When it starts with `sdk` (`claude -p`, the Agent SDK), `emit.sh` posts nothing. |
-| `TAMAGENT_URL` | plugin scripts | Talk to this base URL instead of `http://127.0.0.1:47823`. |
+| `CLAUDE_CODE_ENTRYPOINT` | `emit.sh`, `register.ts` | Set by Claude Code. When it starts with `sdk` (`claude -p`, the Agent SDK), `emit.sh` posts nothing and `register.ts` does not poll. |
+| `TAMAGENT_URL` | plugin scripts, `register.ts` | Talk to this base URL instead of `http://127.0.0.1:47823`. |
+| `USERPROFILE`, `HOME` | `register.ts` | The folder that holds `.tamagent`: `USERPROFILE` when it is set (Windows), else `HOME`. |
 | `TAMAGENT_APP` | `start.sh` | Full path of the app or exe to launch. When it is set and the file is missing, nothing is launched or downloaded. |
 | `TAMAGENT_NO_DOWNLOAD` | `start.sh` | When set, even to an empty value, never download a release. |
 | `CLAUDE_PLUGIN_DATA` | `start.sh` | Set by Claude Code. Holds the download stamp and the install lock; `~/.tamagent` when it is not set. |
@@ -63,8 +65,11 @@ The app listens on `127.0.0.1` only (`server.rs`, built on `tiny_http`).
 | `POST /hook` | needed | `{"hook_event_name": "Stop", "session_id": "...", "cwd": "...", "notification_type": "..."}`: the four fields `emit.sh` copies from the hook input, each only when present | `204`, empty body; `400` when the body is not JSON |
 | `POST /config` | needed | `{"pet": "tama", "size": 120, "show": "with-claude"}` | `204`; `400` when the body is not JSON |
 | `GET /state` | needed | none | `200` JSON for debugging and tests: `pet` (state, bubble, token), `petId`, `sessions`, `claudeRunning`, `visible`, `hiddenForNow`, `hitRects`, `settings` |
+| `GET /outbox?session=<id>` | needed | none | `200 {"key":"...","messages":[...]}`: the outbox key and the compose messages queued for that session, removed as they are returned (see [Compose and voice](#compose-and-voice)); `400` when `session` is missing or not a valid session id; `503` when the app has no token or no outbox key |
 
-**Token.** After the bind succeeds, the app makes a new random token (64 hex digits) and writes the line `X-Tamagent-Token: <token>` to `~/.tamagent/hook-header`, through a temporary file and a rename, with mode 0600 on macOS. On Windows the file is in the user profile folder. `/hook`, `/config` and `/state` need that header. The plugin scripts send the file with `curl -H @<file>`, so the token never appears on a command line. If the file cannot be written, the app prints `tamagent: cannot write ...` on stderr and does not check the token.
+**Token.** After the bind succeeds, the app makes a new random token (64 hex digits) and writes the line `X-Tamagent-Token: <token>` to `~/.tamagent/hook-header`, through a temporary file and a rename, with mode 0600 on macOS. On Windows the file is in the user profile folder. `/hook`, `/config`, `/state` and `/outbox` need that header. The plugin scripts send the file with `curl -H @<file>`, so the token never appears on a command line. If the file cannot be written, the app prints `tamagent: cannot write ...` on stderr and does not check the token.
+
+**Outbox key.** Just before the token, the app writes a second random value (64 hex digits and a newline) to `~/.tamagent/outbox-key`, the same way. Only `/outbox` replies carry it, and the mod never sends it: it submits text only from a reply whose `key` equals the file's. Without a token or without the key file, `/outbox` answers `503` and records no poll, so sends fall back to the clipboard.
 
 Refusals, checked in this order:
 
@@ -72,7 +77,7 @@ Refusals, checked in this order:
 |---|---|
 | Has an `Origin` header (any web page) | `403` |
 | `Host` is not `127.0.0.1`, `localhost` or `[::1]`, with any port (DNS rebinding) | `403` |
-| `/hook`, `/config` or `/state` without the right `X-Tamagent-Token` | `401` |
+| `/hook`, `/config`, `/state` or `/outbox` without the right `X-Tamagent-Token` | `401` |
 | Body larger than 64 KiB | `413` |
 | Known path, wrong method | `405` |
 | Unknown path | `404` |
@@ -81,7 +86,7 @@ A request with an `Origin` header, a foreign `Host` or without the right token i
 
 `/config` fields are all optional. Empty strings are ignored. `size` may be a number or a numeric string; it is rounded and clamped to 48 to 320. `show` is used only when it is `with-claude` or `always`.
 
-The app never returns a hook decision. Hooks run with `"async": true`, so Claude Code does not read their output at all. A process that takes the port first cannot approve tools or inject text into a session. It does get the four fields the hooks send.
+The app never returns a hook decision. Hooks run with `"async": true`, so Claude Code does not read their output at all. A process that takes the port first cannot approve tools or inject text into a session: it does not know the outbox key, so the mod drops its replies. It does get the four fields the hooks send and the token in the mod's polls, which is worth nothing once the app that made it is gone.
 
 ## Sessions
 
@@ -194,13 +199,13 @@ The selected pet is the configured one, else the first pet in `~/.tamagent/pets`
 
 - Transparent, no decorations, no shadow, not resizable, always on top, hidden from the taskbar and the Dock (macOS activation policy `Accessory` and `LSUIElement` in `Info.plist`), not focusable, accepts the first click. On macOS it is on every Space.
 - **Windows.** Windows gives a shown window a taskbar button again, so the app hides it again after every show. The window still shows in Alt+Tab and stays on one virtual desktop; that needs an owned or tool window, which the app does not use yet.
-- **Size.** The pet is `size` logical pixels wide (default 120, range 48 to 320) and `size x 208 / 192` high, at the bottom centre of the window. The window is `max(size, 220)` wide, so the bubble text fits, and 40 pixels taller than the pet, for the bubble. A size change keeps the pet centre in place.
+- **Size.** The pet is `size` logical pixels wide (default 120, range 48 to 320) and `size x 208 / 192` high, centred in the window. The window is `max(size, 220)` wide, so the bubble text fits, 40 pixels taller than the pet above it, for the bubble, and 36 pixels taller below it, for the hover bar. A size change keeps the pet centre in place.
 - **Bubble.** A dark pill (`rgba(22, 22, 26, 0.86)`, white 12 px system font, padding 4 x 10) just above the visible sprite. A long label is cut with an ellipsis; the `+N` count stays visible.
 - **Click-through.** The webview reports hit rects: the union of the opaque pixels (alpha above 24) of all cells, plus 4 pixels, and the bubble. The app polls the cursor every 40 ms and makes the window ignore the mouse whenever the cursor is outside them. Clicks on empty space go to the app underneath. During a drag the window never switches to click-through.
   - The window position and scale are cached and read again after a move, a resize or a scale change, and every 2 seconds, so each poll makes one call.
   - On macOS the cursor position comes in the primary display's scale and the window position in the window's own scale. The hit test divides each by its own scale, so it also works with displays of different scale. On Windows both are physical pixels.
 - **Drag.** Press and move more than 4 pixels to drag with the system window drag. Without movement, the press is a click. A drag ends when the window has not moved for 350 ms; then the position is saved. Moves the app makes itself are ignored for 500 ms.
-- **Position.** Saved as the pet centre in physical screen pixels, restored on start. If the saved point is outside every connected display, the pet goes to the bottom right corner of the primary display's work area: the window's right edge, not just the pet, and the pet's bottom 16 logical pixels from the edges, so a wide bubble is not cut off. With displays of different scale, the restored position can land on another display; the pet stays visible.
+- **Position.** Saved as the pet centre in physical screen pixels, restored on start. If the saved point is outside every connected display, the pet goes to the bottom right corner of the primary display's work area: the window's right and bottom edges, not just the pet, 16 logical pixels from the edges, so a wide bubble and the bar are not cut off. When the restored window's bottom edge is below the work area of the display that holds the centre, the pet moves up until it is inside, so the bar is not under the Dock or taskbar (for example a pet saved before the bar existed). The saved position is not changed. With displays of different scale, the restored position can land on another display; the pet stays visible.
 - **Visibility.** Checked every 2 seconds. With `show = "with-claude"` (default) the pet is visible while any process named `claude` or `Claude` (`claude.exe` on Windows, any case) runs, or while the registry lists a live session. The second rule covers a CLI installed with npm, which runs as `node`. Closing the Claude window keeps the desktop app running, so the pet stays until Claude quits. With `show = "always"` it is always visible. "Hide for now" hides it in both modes until the pet state changes, until "Show pet" in the menu, or until the app is launched again.
 - **Single instance.** A second launch does not start a second app; it shows the pet again.
 
@@ -226,6 +231,36 @@ The terminal walk:
 Ids go into URLs only when they are 1 to 200 ASCII letters, digits, `-` or `_`. A desktop session without a valid `hostSessionId` opens the Claude app; a VS Code session without a valid id and a session without a `pid` do nothing.
 
 `claude://code/continue` is the link the desktop app uses in its own Dock menu. It is not documented, so it may change. The terminal walk follows the idea of kill4n/codepets (MIT); see [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md).
+
+## Compose and voice
+
+Under the pet there is a small bar with three icons, like the Codex pet: **Write**, **Speak** and **Menu**. It shows while the cursor is over the pet or the bar, and fades out 1.5 seconds after the cursor leaves. It hides during a drag. The bar is part of the pet window: the window is 36 logical pixels taller for it, and the bar's rectangle, from the bottom of the pet's rectangle, is one of the hit rectangles while it shows. The webview may not see the mouse while the window is not focused, so the cursor poll sends the cursor position (`hover` event) while it is over a hit rectangle, and `null` once when it leaves.
+
+| Icon | Action |
+|---|---|
+| Write (pencil) | Opens the compose window with the text field focused. |
+| Speak (microphone) | Opens the compose window and starts the system dictation into its text field: on macOS the built-in Dictation (`startDictation:` sent to the key window's first responder), on Windows voice typing (Win+H), sent only while the compose window is the foreground window, since Win+H types into whatever window has the keyboard. Both are free and part of the system. |
+| Menu (chevron) | The same native menu as a right-click. |
+
+**Compose window.** A small window (label `compose`, 380 x 120 logical pixels, transparent, no decorations, always on top, focusable) placed just under the pet and its bar, or above the pet when there is no room below, inside the work area of the pet's display. It is built off the main thread, like the size window. An open window is moved with a logical position on macOS, because tao converts a physical one with the window's own scale, and with physical pixels on Windows. Its capability (`capabilities/compose.json`) allows only event listening and closing itself. It has:
+
+- a **target** line: `To: <session label>` with a native-looking select of every session (label and status) plus **New session**. The default target is the top-ranked session, the one a click would open;
+- a text field that grows to 4 lines; Enter sends, Shift+Enter adds a line, Escape closes;
+- a Send button and a small microphone button that starts dictation again (`start_dictation`, which focuses the window first).
+
+The window closes after a send, on Escape, and when it loses focus while the text field is empty.
+
+**Delivery.** The text goes to the target session as a normal prompt, typed by you:
+
+1. **Through the plugin's mod** (Claude Code 2.1.287 or later, which the Claude desktop app has). The plugin has a hooks module, `plugin/hooks/register.ts`. At `session.start` it reads the session id and, once a second with `$.clock.every`, asks the app `GET /outbox?session=<id>` with the token. The app answers `200 {"key":"...","messages":[{"id":"...","text":"...","created":<ms>}]}` and removes what it returned. When `key` equals the outbox key file, the mod hands each text to `$.prompt.submit`, which runs it as a turn of its own once the session is idle. The poll also tells the app the mod is alive: the app keeps the time of the last poll per session.
+2. **Fallback**, when the target is no longer in the session table or no mod polled for it in the last 3 seconds (an older Claude Code, a terminal CLI before 2.1.287): the app copies the text to the clipboard, opens the session the way a click does, and shows the bubble `Copied · paste in <label>`.
+3. **New session**: on macOS and Windows with the Claude desktop app, `claude://code/new?q=<text>` opens a new Code session with the text filled in (you press Enter there). Without the desktop app (on macOS `open -b com.anthropic.claudefordesktop` fails, on Windows no `claude:` handler), when the link would be longer than 16000 characters, or when the text is longer than 14336 UTF-16 code units (the Claude app keeps only that many of `q`), it falls back to the clipboard and the bubble `Copied`.
+
+The text is trimmed; an empty text or one longer than 20000 characters is refused and the window shows why. Queued messages expire after 2 minutes. Nothing else can add to the outbox: only the compose window does, through a Tauri command, so the HTTP server has no way to put text into a session. `GET /outbox` needs the token like `/state`, and answers `{"key":"...","messages":[]}` for an unknown session.
+
+After a send the bubble shows `Sent · <label>` for 3 seconds; the `Copied` bubbles also stay 3 seconds. All texts are in `texts.rs`.
+
+Tauri commands: `open_compose(dictate)`, `compose_targets` (the sessions ranked like a click, each with `id`, `label` and `status`, then `{"id":"new"}`), `compose_send(target, text)` and `start_dictation`.
 
 ## Menu
 
@@ -259,9 +294,14 @@ The plugin settings arrive with `POST /config` on every session start. The app a
   - `size`: number, 48 to 320, default 120;
   - `show`: string with `options` `with-claude` and `always`, default `with-claude`. `options` needs Claude Code 2.1.271 or later.
 - `.claude-plugin/icon.png`: 512 x 512, the app icon.
-- `hooks/hooks.json`: command hooks with `"async": true`:
+- `hooks/hooks.json`: `"modules": ["./register.ts"]` and command hooks with `"async": true`:
   - `SessionStart` runs `sh start.sh; sh emit.sh` as one command;
   - `UserPromptSubmit`, `PermissionRequest`, `Notification`, `PostToolUseFailure`, `Stop`, `StopFailure` and `SessionEnd` run `sh emit.sh`.
+- `hooks/register.ts`, the hooks module (Claude Code 2.1.287 or later; older versions skip it and still run the command hooks):
+  - on `session.start`, after the default handler, it starts one poll timer per process (a new start replaces it), unless `CLAUDE_CODE_ENTRYPOINT` starts with `sdk`. Any failure there is caught, so the module never makes a session start fail;
+  - every 1000 ms it asks `GET /outbox?session=<id>` with the header from the token file, one poll at a time (a poll still open after 10 ticks no longer holds up the next). The session id is read at each poll, so `/clear` is followed;
+  - it reads the token file and the outbox key file once, and again after a `401` or a reply whose `key` is not the file's; that reply is dropped;
+  - it submits each text with `$.prompt.submit({ text, asUser: true })`, one after another; errors are ignored.
 - `scripts/emit.sh`:
   - exits at once when `CLAUDE_CODE_ENTRYPOINT` starts with `sdk` (`claude -p`, the Agent SDK) or when `curl` is missing;
   - copies `hook_event_name`, `session_id`, `cwd` and `notification_type` from stdin into a new JSON object with a POSIX `awk` step, values as they are, and drops the rest;

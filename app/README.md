@@ -81,5 +81,5 @@ kill %1
 - Registry sessions with a `kind` other than `interactive` or an `sdk*` entrypoint are ignored, and so are hook events for them.
 - Hook session ids must be 1 to 128 of `A-Z a-z 0-9 - _`. At most 32 hook-only sessions (never seen in the registry) are kept; they are dropped 2 hours after their last hook event.
 - `/state` also returns the hit rects the frontend reported, which shows that the webview loaded the pet.
-- After the bind, the app writes `X-Tamagent-Token: <token>` to `~/.tamagent/hook-header` (mode 0600). `/hook`, `/config` and `/state` answer 401 without it. If the file cannot be written, the check is off.
+- After the bind, the app writes the outbox key to `~/.tamagent/outbox-key`, then `X-Tamagent-Token: <token>` to `~/.tamagent/hook-header` (both mode 0600). `/hook`, `/config`, `/state` and `/outbox` answer 401 without the token. If the token file cannot be written, the check is off. Without the token or the key, `/outbox` answers 503.
 - Requests with a `Host` other than `127.0.0.1`, `localhost` or `[::1]` get 403, like requests with `Origin`. Bodies over 64 KiB get 413.

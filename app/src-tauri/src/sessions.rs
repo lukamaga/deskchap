@@ -121,6 +121,17 @@ impl Session {
         }
     }
 
+    /// The status word the menu and the compose window show.
+    pub fn status_word(&self, t: &Texts) -> &'static str {
+        match self.category() {
+            0 => t.needs_you,
+            1 => t.failed,
+            2 => t.done,
+            3 => t.status_busy,
+            _ => t.status_idle,
+        }
+    }
+
     fn needs_attention(&self) -> bool {
         self.category() <= 2
     }

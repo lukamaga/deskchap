@@ -7,9 +7,12 @@
 //! Changes to the tray menu, the `pet-state` event and show/hide run on the main
 //! thread and read the latest state there, so they are applied in order.
 
+mod compose;
+mod dictation;
 mod focus;
 mod geometry;
 mod menu;
+mod outbox;
 mod pets;
 mod server;
 mod sessions;
@@ -17,7 +20,7 @@ mod settings;
 mod texts;
 mod visibility;
 
-use geometry::{Rect, BUBBLE_SPACE};
+use geometry::{Rect, BAR_SPACE, BUBBLE_SPACE};
 use serde_json::{json, Value};
 use settings::Settings;
 use std::path::{Path, PathBuf};
@@ -58,6 +61,10 @@ struct Core {
     /// Set when the window moved or changed scale, so the cursor poll reads its
     /// position again.
     window_moved: bool,
+    /// Messages from the compose window for the plugin's mod.
+    outbox: outbox::Outbox,
+    /// A short bubble such as "Sent · label" and when it ends (ms since epoch).
+    note: Option<(String, i64)>,
 }
 
 impl Core {
@@ -68,16 +75,7 @@ impl Core {
         ranked.sort_by_key(|s| (s.category(), s.label()));
         let sessions = ranked
             .iter()
-            .map(|s| {
-                let status = match s.category() {
-                    0 => t.needs_you,
-                    1 => t.failed,
-                    2 => t.done,
-                    3 => t.status_busy,
-                    _ => t.status_idle,
-                };
-                (s.session_id.clone(), format!("{} \u{b7} {status}", s.label()))
-            })
+            .map(|s| (s.session_id.clone(), format!("{} \u{b7} {}", s.label(), s.status_word(t))))
             .collect();
         menu::MenuModel {
             sessions,
@@ -141,8 +139,15 @@ fn refresh(app: &AppHandle) {
     let shared = core(app);
     let (state_changed, tray_changed) = {
         let mut c = shared.lock();
-        c.sessions.expire(now_ms());
-        let st = c.sessions.aggregate(texts::get());
+        let now = now_ms();
+        c.sessions.expire(now);
+        let mut st = c.sessions.aggregate(texts::get());
+        if c.note.as_ref().is_some_and(|(_, until)| now >= *until) {
+            c.note = None;
+        }
+        if let Some((text, _)) = &c.note {
+            st.bubble = Some(text.clone());
+        }
         if st.state != c.pet_state.state {
             // "Hide for now" lasts until the next state change.
             c.hidden_for_now = false;
@@ -310,12 +315,10 @@ fn place_window(app: &AppHandle) {
         (c.settings.size, c.settings.position.map(|p| (p.x as f64, p.y as f64)))
     };
     let (cx, cy) = geometry::restore_center(saved, &rects, work, size, primary.scale_factor());
-    let scale = monitors
-        .iter()
-        .zip(&rects)
-        .find(|(_, r)| r.contains(cx, cy))
-        .map(|(m, _)| m.scale_factor())
-        .unwrap_or(primary.scale_factor());
+    let monitor = monitors.iter().zip(&rects).find(|(_, r)| r.contains(cx, cy)).map_or(&primary, |(m, _)| m);
+    let scale = monitor.scale_factor();
+    let (cx, cy) =
+        geometry::lift_into((cx, cy), rect(&monitor.work_area().position, &monitor.work_area().size), size, scale);
     let (ox, oy) = geometry::center_offset(size);
     core(app).lock().moves.programmatic(Instant::now());
     let _ = w.set_position(PhysicalPosition::new((cx - ox * scale).round() as i32, (cy - oy * scale).round() as i32));
@@ -528,6 +531,8 @@ fn cursor_loop(app: AppHandle) {
     let mut ignoring: Option<bool> = None;
     let mut last_cursor_emit = Instant::now();
     let mut last_cursor = (f64::NAN, f64::NAN);
+    // The cursor over the hit rects, for the bar under the pet.
+    let mut last_hover: Option<(f64, f64)> = None;
     // Window position, window scale and cursor scale. Read again after the window
     // moved or changed scale, and every 2 s.
     let mut geom: Option<(PhysicalPosition<i32>, f64, f64)> = None;
@@ -553,6 +558,9 @@ fn cursor_loop(app: AppHandle) {
         if !visible {
             ignoring = None;
             geom = None;
+            if last_hover.take().is_some() {
+                let _ = app.emit_to(PET_WINDOW, "hover", Value::Null);
+            }
             continue;
         }
         if moved || geom.is_none() || tick.is_multiple_of(50) {
@@ -564,11 +572,19 @@ fn cursor_loop(app: AppHandle) {
         // Window-relative logical pixels, like the hit rects.
         let x = cursor.x / cursor_sf - pos.x as f64 / sf;
         let y = cursor.y / cursor_sf - pos.y as f64 / sf;
+        let over = geometry::hit(&rects, x, y);
         // Never switch to click-through in the middle of a drag.
-        let inside = dragging || geometry::hit(&rects, x, y);
+        let inside = dragging || over;
         if ignoring != Some(!inside) {
             let _ = w.set_ignore_cursor_events(!inside);
             ignoring = Some(!inside);
+        }
+        // The webview may not see the mouse in a window that is not focused, so
+        // the bar follows the cursor from here.
+        let hover = (over && !dragging).then_some((x, y));
+        if hover != last_hover {
+            last_hover = hover;
+            let _ = app.emit_to(PET_WINDOW, "hover", hover.map(|(x, y)| json!({"x": x, "y": y})));
         }
         if look && now.duration_since(last_cursor_emit) >= Duration::from_millis(100) && (x, y) != last_cursor {
             last_cursor_emit = now;
@@ -600,6 +616,10 @@ impl server::Backend for HttpBackend {
     fn state(&self) -> Value {
         core(&self.0).lock().state_json()
     }
+
+    fn outbox(&self, session: &str) -> Value {
+        json!(core(&self.0).lock().outbox.poll(session, now_ms()))
+    }
 }
 
 #[tauri::command]
@@ -611,7 +631,7 @@ async fn get_pet(app: AppHandle) -> Result<Value, String> {
     };
     let Some(pet) = pet else { return Ok(Value::Null) };
     let atlas = pets::atlas_data_url(&pet)?;
-    Ok(json!({"pet": pet, "atlas": atlas, "size": size, "bubbleSpace": BUBBLE_SPACE}))
+    Ok(json!({"pet": pet, "atlas": atlas, "size": size, "bubbleSpace": BUBBLE_SPACE, "barSpace": BAR_SPACE}))
 }
 
 #[tauri::command]
@@ -708,6 +728,8 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         tray_model: Default::default(),
         reduced_motion: system_reduced_motion(),
         window_moved: true,
+        outbox: Default::default(),
+        note: None,
     }))));
     rescan_pets(&handle);
 
@@ -762,8 +784,7 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     tray.build(app)?;
 
     let port = server::port_from_env();
-    let token_file = home.join(".tamagent").join("hook-header");
-    if let Err(e) = server::start(port, Arc::new(HttpBackend(handle.clone())), Some(&token_file)) {
+    if let Err(e) = server::start(port, Arc::new(HttpBackend(handle.clone())), Some(&home.join(".tamagent"))) {
         eprintln!("tamagent: cannot listen on 127.0.0.1:{port}: {e}");
     }
 
@@ -798,7 +819,11 @@ pub fn run() {
             open_top_session,
             show_menu,
             get_size,
-            set_size
+            set_size,
+            compose::open_compose,
+            compose::compose_targets,
+            compose::compose_send,
+            compose::start_dictation
         ])
         .setup(setup)
         .build(tauri::generate_context!())

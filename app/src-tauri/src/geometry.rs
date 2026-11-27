@@ -5,6 +5,8 @@ use std::time::{Duration, Instant};
 
 /// Room above the pet for the bubble, in logical pixels.
 pub const BUBBLE_SPACE: f64 = 40.0;
+/// Room under the pet for the hover bar, in logical pixels.
+pub const BAR_SPACE: f64 = 36.0;
 /// The window is at least this wide so the bubble text fits.
 pub const MIN_WIDTH: f64 = 220.0;
 /// Gap to the screen corner for the default position, in logical pixels.
@@ -20,14 +22,13 @@ pub fn pet_height(size: u32) -> f64 {
 
 /// Logical window size for a pet width.
 pub fn window_size(size: u32) -> (f64, f64) {
-    ((size as f64).max(MIN_WIDTH), BUBBLE_SPACE + pet_height(size))
+    ((size as f64).max(MIN_WIDTH), BUBBLE_SPACE + pet_height(size) + BAR_SPACE)
 }
 
 /// Offset from the window's top-left corner to the pet centre, logical pixels.
-/// The pet sits at the bottom of the window, centred.
+/// The pet sits between the bubble space and the bar space, centred.
 pub fn center_offset(size: u32) -> (f64, f64) {
-    let (w, h) = window_size(size);
-    (w / 2.0, h - pet_height(size) / 2.0)
+    (window_size(size).0 / 2.0, BUBBLE_SPACE + pet_height(size) / 2.0)
 }
 
 /// A rectangle. Hit rects are logical and window-relative, monitor rects physical.
@@ -50,13 +51,32 @@ pub fn hit(rects: &[Rect], x: f64, y: f64) -> bool {
 }
 
 /// The pet centre for the bottom-right corner of a work area (physical pixels).
-/// The window, not just the pet, keeps the margin to the right edge, so a wide
-/// bubble is not cut off.
+/// The window, not just the pet, keeps the margin to the right and bottom edges,
+/// so a wide bubble and the bar are not cut off.
 pub fn default_center(work: Rect, size: u32, scale: f64) -> (f64, f64) {
     (
         work.x + work.w - (EDGE_MARGIN + window_size(size).0 / 2.0) * scale,
-        work.y + work.h - (EDGE_MARGIN + pet_height(size) / 2.0) * scale,
+        work.y + work.h - (EDGE_MARGIN + BAR_SPACE + pet_height(size) / 2.0) * scale,
     )
+}
+
+/// Top-left corner of the compose window (physical pixels): centred under `pet`
+/// (the pet and its bar), or above it when there is no room below, inside `work`.
+/// The flag is true when it is above.
+pub fn compose_origin(pet: Rect, work: Rect, w: f64, h: f64, gap: f64) -> (f64, f64, bool) {
+    let x = (pet.x + pet.w / 2.0 - w / 2.0).min(work.x + work.w - w).max(work.x);
+    let below = pet.y + pet.h + gap;
+    let above = below + h > work.y + work.h;
+    let y = if above { pet.y - gap - h } else { below };
+    (x, y.min(work.y + work.h - h).max(work.y), above)
+}
+
+/// Moves a pet centre up so the bottom of the window, with the bar, is inside
+/// `work`, the work area of its display. A pet saved before the bar existed, or
+/// dragged to the bottom edge, would have the bar under the Dock or taskbar.
+pub fn lift_into(center: (f64, f64), work: Rect, size: u32, scale: f64) -> (f64, f64) {
+    let below = (window_size(size).1 - center_offset(size).1) * scale;
+    (center.0, center.1.min(work.y + work.h - below))
 }
 
 /// The saved centre when it is on a connected display, else the default corner.
@@ -127,9 +147,10 @@ mod tests {
 
     #[test]
     fn sizes() {
-        assert_eq!(window_size(120), (220.0, 170.0));
-        assert_eq!(window_size(240), (240.0, 300.0));
+        assert_eq!(window_size(120), (220.0, 206.0));
+        assert_eq!(window_size(240), (240.0, 336.0));
         assert_eq!(center_offset(120), (110.0, 105.0));
+        assert_eq!(center_offset(240), (120.0, 170.0));
         assert_eq!(pet_height(96), 104.0);
     }
 
@@ -141,10 +162,38 @@ mod tests {
         let monitors = [main, side];
         assert_eq!(restore_center(Some((-100.0, 500.0)), &monitors, work, 120, 2.0), (-100.0, 500.0));
         let corner = default_center(work, 120, 2.0);
-        assert_eq!(corner, (2880.0 - 252.0, 1750.0 - 162.0));
+        assert_eq!(corner, (2880.0 - 252.0, 1750.0 - 234.0));
         assert_eq!(default_center(work, 240, 1.0).0, 2880.0 - 136.0);
         assert_eq!(restore_center(Some((5000.0, 500.0)), &monitors, work, 120, 2.0), corner);
         assert_eq!(restore_center(None, &monitors, work, 120, 2.0), corner);
+    }
+
+    #[test]
+    fn lift() {
+        let work = Rect { x: 0.0, y: 50.0, w: 2880.0, h: 1700.0 };
+        // The old default corner: the pet 16 px above the bottom, the bar below it.
+        let old = (2628.0, 1750.0 - (EDGE_MARGIN + pet_height(120) / 2.0) * 2.0);
+        assert_eq!(lift_into(old, work, 120, 2.0), (2628.0, 1750.0 - (BAR_SPACE + pet_height(120) / 2.0) * 2.0));
+        let corner = default_center(work, 120, 2.0);
+        assert_eq!(lift_into(corner, work, 120, 2.0), corner, "the default corner stays");
+        assert_eq!(lift_into((500.0, 400.0), work, 120, 2.0), (500.0, 400.0));
+    }
+
+    #[test]
+    fn compose_placement() {
+        let work = Rect { x: 0.0, y: 25.0, w: 1440.0, h: 850.0 };
+        let pet = Rect { x: 600.0, y: 300.0, w: 220.0, h: 166.0 };
+        assert_eq!(compose_origin(pet, work, 380.0, 120.0, 4.0), (520.0, 470.0, false));
+        // No room below: above the pet.
+        let low = Rect { y: 700.0, ..pet };
+        assert_eq!(compose_origin(low, work, 380.0, 120.0, 4.0), (520.0, 576.0, true));
+        // Near the right and left edges: kept inside the work area.
+        assert_eq!(compose_origin(Rect { x: 1300.0, ..pet }, work, 380.0, 120.0, 4.0).0, 1060.0);
+        assert_eq!(compose_origin(Rect { x: -50.0, ..pet }, work, 380.0, 120.0, 4.0).0, 0.0);
+        // A pet taller than the room above and below still lands inside.
+        let tall = Rect { x: 600.0, y: 30.0, w: 220.0, h: 840.0 };
+        let (_, y, _) = compose_origin(tall, work, 380.0, 120.0, 4.0);
+        assert_eq!(y, 25.0);
     }
 
     #[test]
