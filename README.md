@@ -1,0 +1,358 @@
+<p align="center">
+  <img src="docs/media/banner.svg" alt="tamagent: a desktop pet for Claude Code. Tama, a pixel-art egg with a sprout, stands under a bubble that says Done · my-app." width="100%">
+</p>
+
+<p align="center">
+  <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-yellow"></a>
+  <img alt="Platforms: macOS and Windows" src="https://img.shields.io/badge/platform-macOS%20%7C%20Windows-8B5A7C">
+  <img alt="Claude Code plugin" src="https://img.shields.io/badge/Claude%20Code-plugin-D97757">
+  <img alt="Tauri 2" src="https://img.shields.io/badge/Tauri-2-24C8DB?logo=tauri&logoColor=white">
+  <img alt="Rust 1.90 or later" src="https://img.shields.io/badge/Rust-1.90%2B-B7410E?logo=rust&logoColor=white">
+  <a href="https://github.com/lukamaga/tamagent/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/lukamaga/tamagent/actions/workflows/ci.yml/badge.svg"></a>
+  <a href="docs/pets.md"><img alt="Codex pet format v1 and v2" src="https://img.shields.io/badge/Codex%20pet%20format-v1%20%7C%20v2-F4A261"></a>
+</p>
+
+<p align="center">
+  <b>A small pet that lives on your desktop and shows what Claude Code is doing.</b><br>
+  It waves when a session starts, works while Claude works and asks for you when Claude needs a decision.<br>
+  Click it and the right session opens: in the Claude app, in VS Code or in your terminal.
+</p>
+
+<p align="center">
+  <a href="#quick-start">Quick start</a> ·
+  <a href="#how-it-works">How it works</a> ·
+  <a href="#settings">Settings</a> ·
+  <a href="#your-own-pet">Your own pet</a> ·
+  <a href="#privacy-and-security">Privacy</a> ·
+  <a href="#troubleshooting">Troubleshooting</a> ·
+  <a href="#known-limitations">Limitations</a> ·
+  <a href="docs/architecture.md">Architecture</a>
+</p>
+
+<p align="center">
+  <img src="docs/media/demo.gif" alt="Tama next to a terminal with two Claude Code sessions. It waves when my-app starts, works while Claude works, shows Needs you · my-app at a permission prompt and Done · my-app when the turn ends, follows the cursor with its eyes, and after a click shows Failed · api when the api session fails." width="720">
+</p>
+
+## Overview
+
+Tamagent is a desktop pet for Claude Code on macOS and Windows. It sits on top of your other windows, and its animation and a small bubble tell you what your sessions are doing: working, waiting for you, done or failed. It knows every interactive Claude Code session you run, in a terminal, in the Claude desktop app or in VS Code, and a click opens the one that needs you.
+
+It has two parts. A Claude Code plugin sends hook events to the app and installs the app on first use. The app, built with Tauri 2, combines those events with the session list that Claude Code keeps in `~/.claude/sessions` and draws the pet.
+
+Pets use the Codex pet format. The default pet is Tama, a pixel-art egg with a sprout, drawn for this project and released under CC0. Pets you make with Create pet in Codex show up in Tamagent without any extra step.
+
+## Highlights
+
+| | |
+|---|---|
+| **Every session counts** | Terminal sessions, the Claude desktop app and the VS Code extension. The app reads Claude Code's session registry once a second and takes hook events as they happen. |
+| **One pet, the most urgent state** | With several sessions, the pet shows the one that matters most: waiting for you, then working, then failed, then done. The bubble names the session and adds `+N` when other sessions also need attention. |
+| **Click to jump** | A click opens the session that needs you: a `claude://` link for the desktop app, a `vscode://` link for VS Code, the terminal window for a CLI session. |
+| **Codex pets** | Any Codex pet works, version 1 or 2. Version 2 pets follow the cursor with their eyes in 16 directions. |
+| **Stays out of the way** | Transparent, always on top, never takes focus, not in the Dock or taskbar. Clicks next to the pet go to the window underneath. By default it shows only while Claude runs. |
+| **Watches, never acts** | The hooks are async, so Claude Code never waits for the pet and never reads its output. The pet cannot approve a tool or write into a session. |
+| **Local only** | The app listens on `127.0.0.1`, takes events only with its token and refuses requests from web pages. The hooks send four fields, never your prompts. No telemetry, no accounts. |
+| **Installs itself** | On the first session start the plugin downloads the app for your system from GitHub Releases, checks its SHA-256 and starts it. |
+
+## How it works
+
+```mermaid
+flowchart LR
+    CC["Claude Code<br/>terminal, desktop app, VS Code"] -- "hook events, async" --> PLUGIN["Tamagent plugin<br/>emit.sh, start.sh"]
+    PLUGIN -- "POST /hook, POST /config" --> APP["Tamagent app<br/>127.0.0.1:47823"]
+    CC -- "writes" --> REG["session registry<br/>~/.claude/sessions"]
+    REG -- "read every second" --> APP
+    PETS["~/.tamagent/pets<br/>~/.codex/pets<br/>Tama"] --> APP
+    APP --> PET["pet window<br/>animation and bubble"]
+    PET -- "click" --> OPEN["claude:// link, vscode:// link<br/>or terminal window"]
+```
+
+1. **Start.** When a session starts, the plugin's `start.sh` asks `http://127.0.0.1:47823/health`. If the app does not answer, the script starts it, and on first use downloads it from GitHub Releases first. Then it sends your `/config` settings to the app.
+2. **Events.** On every hook event (session start, prompt, permission request, notification, tool failure, stop, stop failure, session end) `emit.sh` posts four fields to the app with `curl` and exits: the event name, the session id, the folder and the notification type. Prompts and tool input stay in the script, and Claude Code does not wait for it. Runs without a terminal (`claude -p`, the Agent SDK) send nothing.
+3. **Registry.** Once a second the app reads the session files that Claude Code keeps in `~/.claude/sessions/`: which sessions are alive, whether each one is busy, idle or waiting, its name and folder, and where it runs.
+4. **State.** The app merges both sources into one session table, ranks the sessions and picks one state for the pet.
+5. **Click.** A click opens the top-ranked session and marks it as seen, so its Done or Failed bubble goes away. A Needs you bubble stays until the session stops waiting.
+
+The full contract, with every rule and number, is in [docs/architecture.md](docs/architecture.md).
+
+## Quick start
+
+You need:
+
+- Claude Code 2.1.271 or later, for the settings rows in `/config`.
+- macOS 11 or later, or Windows 10 or 11 with the WebView2 runtime (part of Windows 11 and of current Windows 10). This is the app's minimum; Claude Code has its own system requirements.
+- On Windows, Git for Windows. Claude Code runs hooks with its Git Bash, and the plugin scripts need it. Without it the hooks do nothing and show no error.
+
+Install the plugin from a terminal:
+
+```sh
+claude plugin marketplace add lukamaga/tamagent
+claude plugin install tamagent@tamagent
+```
+
+Or in the Claude desktop app: click **+**, then **Plugins** > **Add marketplace**, enter `lukamaga/tamagent` and install **Tamagent**.
+
+Then start a new Claude Code session. The plugin downloads the app for your system from [GitHub Releases](https://github.com/lukamaga/tamagent/releases), checks its SHA-256 against the release's `SHA256SUMS`, installs it and starts it:
+
+| System | Installed to |
+|---|---|
+| macOS | `~/Applications/Tamagent.app` |
+| Windows | `%LOCALAPPDATA%\Programs\Tamagent\Tamagent.exe` |
+
+The pet appears in the bottom right corner of your main display. Drag it anywhere; it remembers the place.
+
+### Install the app by hand
+
+Download the app from [Releases](https://github.com/lukamaga/tamagent/releases) if you prefer to install it yourself. The plugin uses an app that already runs or is installed (on macOS in `/Applications` or `~/Applications`, on Windows where the setup or the plugin put it), and then downloads nothing.
+
+**macOS.** Open `Tamagent-macos-universal.dmg` and drag Tamagent to Applications. The app is signed ad hoc and not notarized, so macOS blocks the first start of a copy downloaded with a browser. Right-click Tamagent and choose **Open** once (on macOS 15 and later: **System Settings** > **Privacy & Security** > **Open Anyway**), or remove the quarantine flag:
+
+```sh
+xattr -dr com.apple.quarantine /Applications/Tamagent.app
+```
+
+The plugin's own download does not need this step.
+
+**Windows.** Run `Tamagent-windows-x64-setup.exe`. It installs for your user only, without admin rights. The app is not signed, so SmartScreen may show "Windows protected your PC": click **More info**, then **Run anyway**. The setup installs to `%LOCALAPPDATA%\Tamagent`, where the plugin also looks, so the plugin starts this copy and downloads nothing.
+
+## Settings
+
+### In Claude Code
+
+Run `/config` and look for the Tamagent rows:
+
+| Setting | Values | Default |
+|---|---|---|
+| **Pet** (`pet`) | a pet id, for example `tama`; empty picks one for you | empty |
+| **Size** (`size`) | pet width in pixels, 64 to 320 | 120 |
+| **Show** (`show`) | `with-claude` or `always` | `with-claude` |
+
+The plugin sends the settings to the app when a session starts, so a change shows up with the next session. The pet's menu has the same settings. A change in `/config` wins once; a later change in the menu stays until you change `/config` again.
+
+### In the menu
+
+Right-click the pet, or click the Tamagent icon in the menu bar (macOS) or the system tray (Windows):
+
+| Item | What it does |
+|---|---|
+| **Open session** | Opens the session that needs you most, like a click on the pet. |
+| **Sessions** | Every session with its status: Needs you, Failed, Done, Working or Idle. Click one to open it. |
+| **Pet** | Every pet found, with a check mark on the current one. |
+| **Size** | Small 96, Medium 120, Large 176, Huge 240. |
+| **Show** | With Claude or Always. |
+| **Launch at login** | Starts Tamagent when you log in. |
+| **Hide for now** | Hides the pet until its state changes. While it is hidden, the item reads **Show pet**. |
+| **Quit Tamagent** | Quits the app. The next session start launches it again. |
+
+The menu and the bubble follow the system language: Russian when it starts with `ru`, English otherwise.
+
+**With Claude** (the default) shows the pet while Claude runs: the Claude desktop app or a Claude Code session in a terminal, also one installed with npm. The pet stays while the Claude app is open, even with its window closed or minimized, and hides when Claude quits. **Always** keeps it on screen.
+
+## Your own pet
+
+- **From Codex.** Pets you make with Create pet in Codex are saved in `~/.codex/pets`. Tamagent picks them up automatically.
+- **Your own folder.** Put a pet folder (`pet.json` and a sprite sheet) in `~/.tamagent/pets/`.
+
+New pets appear in the **Pet** menu within 15 seconds. Choose one there or set **Pet** in `/config`. Without a choice, Tamagent takes the first pet in `~/.tamagent/pets`, else the first in `~/.codex/pets`, else Tama.
+
+[docs/pets.md](docs/pets.md) explains the format: versions 1 and 2, the rows, frames and durations, the 16 look directions, the `pixelArt` flag and how to make a pet with Codex or by hand. Use only art you have the rights to, and do not redistribute the built-in pets that come with Codex.
+
+## What the pet shows
+
+The pet shows one state for all sessions. The first row that applies wins:
+
+| | State | When | Bubble |
+|:---:|---|---|---|
+| <img src="docs/media/tama-waiting.gif" width="64" alt="Tama waiting, a question mark above its head"> | **Waiting** | a session asks for a permission, a choice or an answer | `Needs you · my-app` |
+| <img src="docs/media/tama-running.gif" width="64" alt="Tama working, its lid lifting with a glow inside"> | **Working** | a session is working | none |
+| <img src="docs/media/tama-failed.gif" width="64" alt="Tama after a failure, its crack glowing red"> | **Failed** | a turn ended with an error, and you have not opened that session since | `Failed · api` |
+| <img src="docs/media/tama-review.gif" width="64" alt="Tama reviewing, then smiling with a sparkle"> | **Done** | a turn finished, and you have not opened that session since | `Done · my-app` |
+| <img src="docs/media/tama-idle.gif" width="64" alt="Tama idle, breathing and blinking"> | **Idle** | nothing to report | none |
+
+- The bubble names the session: its name, or the name of its folder. When more than one session is waiting, failed or done, it adds the number of the others, for example `Needs you · my-app +2`.
+- Failed and Done play 3 loops, then the pet idles while the bubble stays. The bubble goes away when you open that session from the pet, when the session works again, or after 30 minutes.
+- Short animations play on top: a wave when a session starts, a jump when you send a prompt, one failed loop when a tool call fails.
+- While you drag the pet, it runs left or right. A version 2 pet looks at the cursor when there is nothing to report (Idle).
+- With reduced motion turned on in the system, the pet shows only the first frame of each animation.
+
+### Click
+
+A click opens the session that needs you most: the one waiting longest, else the newest failed one, else the newest done one, else a working one, else an idle one, the most recently active first.
+
+| The session runs in | A click |
+|---|---|
+| Claude desktop app | Opens Claude and the session with `claude://code/continue?session=<id>`. |
+| VS Code | Opens `vscode://anthropic.claude-code/open?session=<id>`. |
+| A terminal | Walks up the session's parent processes. On macOS it brings the terminal app to the front; on Windows, the terminal window. |
+| No session | Opens the Claude desktop app, if it is installed. |
+
+`claude://code/continue` is the link the Claude desktop app uses in its own Dock menu. It is not documented, so a Claude update may change it. In a terminal, macOS brings the app forward, not a particular tab.
+
+## Privacy and security
+
+- **Everything stays on your machine.** The only network request is the plugin's download of the app from GitHub Releases, over HTTPS.
+- **Four fields, no prompts.** Claude Code gives each hook the full event, with your prompt or the tool input. `emit.sh` posts only the event name, the session id, the folder and the notification type. The rest never leaves the script. The app keeps these fields in memory only.
+- **Loopback only.** The app listens on `127.0.0.1:47823`. It refuses any request with an `Origin` header, so web pages cannot talk to it, and any `Host` other than `127.0.0.1`, `localhost` or `[::1]`, which blocks DNS rebinding. A request without `Host` is accepted, since browsers always send one. Bodies over 64 KiB are refused.
+- **A token for the hooks.** At every start the app writes a new random token to `~/.tamagent/hook-header`, readable only by you: file mode 0600 on macOS, your user profile folder on Windows. `/hook`, `/config` and `/state` answer 401 without it; only `/health` is open. The scripts hand the file to `curl`, so the token never shows in the process list. Other users on the machine cannot read your sessions or send events.
+- **The pet cannot act.** The hooks are async: Claude Code does not wait for them and does not read their output. Neither the pet nor another program on its port can approve a tool or add text to a session.
+- **Minimal reading.** The app reads `~/.claude/sessions/*.json` (or `$CLAUDE_CONFIG_DIR/sessions`) and never the `*.key` files next to them. On macOS it counts only sessions whose process runs as you. It writes its own `settings.json`, the token file and the webview's cache, and with Launch at login a LaunchAgent (macOS) or a Run registry value (Windows).
+- **No telemetry.** No analytics, no accounts, no update checks.
+- **Checked downloads.** The plugin checks the app against `SHA256SUMS` from the same release. That catches a broken download; it does not prove who published the release.
+
+To report a vulnerability, see [SECURITY.md](SECURITY.md).
+
+## Troubleshooting
+
+<details>
+<summary><b>The pet does not appear</b></summary>
+<br>
+
+1. Check that the app runs:
+
+   ```sh
+   curl http://127.0.0.1:47823/health
+   # {"name":"tamagent","version":"0.1.0"}
+   ```
+
+   No answer: start a new Claude Code session, or start Tamagent by hand.
+2. Check the Claude Code version with `claude --version`. You need 2.1.271 or later.
+3. With **Show** set to With Claude, the pet hides while Claude is not running. Choose **Show** > **Always** from the menu bar or tray icon to test.
+4. If you chose **Hide for now**, choose **Show pet** from the menu bar or tray icon.
+5. On Windows, Claude Code must run hooks with Git Bash (Git for Windows). Without it, the hooks fail without an error, and the pet gets no events.
+6. The plugin tries a download at most once an hour. To try again sooner, delete the file `last-download-attempt` in the plugin's data folder under `~/.claude/plugins/data/`.
+7. This shows the sessions the app sees and the state it picked. Without the token header it answers 401.
+
+   ```sh
+   curl -H @"$HOME/.tamagent/hook-header" http://127.0.0.1:47823/state
+   # Windows PowerShell:
+   # curl.exe -H "@$env:USERPROFILE\.tamagent\hook-header" http://127.0.0.1:47823/state
+   ```
+
+</details>
+
+<details>
+<summary><b>The wrong pet shows up</b></summary>
+<br>
+
+Tamagent shows the pet set in `/config` or the menu, else the first pet in `~/.tamagent/pets`, else the first in `~/.codex/pets`, else Tama. Choose the pet in the **Pet** menu. A pet whose sheet does not match its version is skipped; [docs/pets.md](docs/pets.md#make-a-pet) shows how to see why.
+
+</details>
+
+<details>
+<summary><b>Uninstall</b></summary>
+<br>
+
+1. Turn off **Launch at login** in the pet's menu, then choose **Quit Tamagent**.
+2. Remove the plugin, and the marketplace if you like:
+
+   ```sh
+   claude plugin uninstall tamagent@tamagent
+   claude plugin marketplace remove tamagent
+   ```
+
+3. Delete the app: `~/Applications/Tamagent.app` (or `/Applications/Tamagent.app`) on macOS, `%LOCALAPPDATA%\Programs\Tamagent` on Windows, or uninstall it in Windows Settings if you used the setup.
+4. Turn off Launch at login in the menu first if you turned it on. Then delete `~/.tamagent` and the app's folders: `~/Library/Application Support/com.lukamaga.tamagent`, `~/Library/Caches/com.lukamaga.tamagent` and `~/Library/WebKit/com.lukamaga.tamagent` on macOS, `%APPDATA%\com.lukamaga.tamagent` and `%LOCALAPPDATA%\com.lukamaga.tamagent` on Windows.
+
+</details>
+
+## Build from source
+
+You need Node 20, Rust 1.90 or later (Tauri 2.12 needs it) and, on macOS, the Xcode command line tools.
+
+```sh
+git clone https://github.com/lukamaga/tamagent.git
+cd tamagent/app
+npm ci
+npx tauri build --bundles app     # macOS: src-tauri/target/release/bundle/macos/Tamagent.app
+npx tauri build --bundles nsis    # Windows: src-tauri/target/release/bundle/nsis/
+```
+
+These build for your own CPU. The release build of the macOS app is universal (Apple silicon and Intel):
+
+```sh
+rustup target add aarch64-apple-darwin x86_64-apple-darwin
+npx tauri build --target universal-apple-darwin --bundles app,dmg
+# src-tauri/target/universal-apple-darwin/release/bundle/
+```
+
+To try the plugin from the checkout with your own build, from the repository root:
+
+```sh
+TAMAGENT_APP="$PWD/app/src-tauri/target/release/bundle/macos/Tamagent.app" claude --plugin-dir ./plugin
+```
+
+## Project layout
+
+```text
+.claude-plugin/marketplace.json   the repository as a Claude Code marketplace
+plugin/                           the Claude Code plugin
+  .claude-plugin/                 plugin.json (userConfig: pet, size, show) and icon.png
+  hooks/hooks.json                8 async command hooks
+  scripts/emit.sh                 posts a hook event to the app
+  scripts/start.sh                starts, downloads and configures the app
+app/                              the desktop app (Tauri 2)
+  src/                            the pet window: plain HTML, CSS and JS
+  src-tauri/src/                  Rust: server, sessions, pets, settings, window, menu, click routing
+pets/tama/                        the default pet (CC0), bundled with the app and built into it
+assets/brand/                     app icon, tray icons, tama.svg, palette
+tools/make_tama.py                draws Tama, the brand art and the previews
+tools/make_demo.py                makes docs/media/demo.gif from the real atlas
+tests/plugin/                     hook script tests with a stub app and fake system tools
+docs/                             architecture, pet format, media
+.github/workflows/                CI and release builds
+```
+
+## Development
+
+The app, from `app/src-tauri`:
+
+```sh
+cargo fmt --check
+cargo clippy --all-targets -- -D warnings
+cargo test                          # unit tests, including a real socket test of the server
+cargo test -- --ignored             # macOS: walks the real parent processes of the test run
+cd .. && npx tauri build --bundles app
+```
+
+The plugin and the art, from the repository root:
+
+```sh
+sh tests/plugin/run.sh              # hook script tests under sh, dash and bash
+claude plugin validate --strict ./plugin
+claude plugin validate --strict .
+python3 tools/make_tama.py          # rebuild Tama, the brand art and the previews (Pillow)
+python3 tools/make_demo.py          # rebuild docs/media/demo.gif (Pillow)
+```
+
+[app/README.md](app/README.md) has a smoke test against a built app on a spare port. CI runs the format check, clippy and the unit tests on macOS and Windows, the plugin tests on macOS and Linux, `claude plugin validate`, and a check that fails on an em or en dash in any text file.
+
+To report a bug or propose a change, see [CONTRIBUTING.md](CONTRIBUTING.md).
+
+## Known limitations
+
+- **Windows needs Git Bash.** Claude Code runs hooks with Git Bash on Windows. Without Git for Windows, the hooks do nothing and give no error, and the pet never changes.
+- **The Windows window.** On Windows the pet can show in Alt+Tab, and it stays on one virtual desktop.
+- **Windows is not tested on real hardware.** Version 0.1 builds for Windows, but nobody has run it on a Windows machine yet. Expect problems there, and please report them.
+- **The desktop app link may change.** `claude://code/continue` is not documented by Anthropic. A Claude update may change or remove it, and then a click may open Claude without the session.
+- **Not notarized.** The macOS builds are signed ad hoc and not notarized, and the Windows builds are not signed. A copy you download in a browser shows a Gatekeeper or SmartScreen warning; [Install the app by hand](#install-the-app-by-hand) shows how to open it.
+- **Displays of different scale.** With such a setup, the pet can come back on another display after a restart.
+
+## Roadmap
+
+| next step | what it adds |
+|---|---|
+| **Eyes on the typing caret** | The pet looks at the text caret while you type, not only at the mouse. |
+| **Answer permission prompts from the pet** | Approve or deny with an explicit click on the bubble. This needs a hook that waits for the answer. |
+| **Send a message to a session** | A short reply to a waiting session, typed into the pet. |
+| **petdex catalogue** | Browse and install pets that others share. |
+| **Windows polish** | Hooks without Git Bash, no Alt+Tab entry, the pet on every virtual desktop, tests on real hardware. |
+| **Linux** | The app on Linux desktops. |
+| **Signed and notarized builds** | Manual installs without Gatekeeper or SmartScreen warnings. |
+
+## Not affiliated
+
+Tamagent is an independent project. It is not made, endorsed or supported by Anthropic or OpenAI. Claude and Claude Code are trademarks of Anthropic. Codex is a trademark of OpenAI.
+
+## License
+
+The code is under the [MIT License](LICENSE). The Tama artwork is under [CC0 1.0](pets/tama/LICENSE.md). Third-party components and credits are listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

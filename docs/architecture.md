@@ -1,0 +1,283 @@
+# Architecture
+
+Tamagent has two parts that ship from one repository:
+
+| Part | Folder | What it does |
+|---|---|---|
+| **Claude Code plugin** | `plugin/` | Installs with `claude plugin install`. Sends Claude Code hook events to the app, starts the app when a session starts, downloads it on first use, and passes the plugin settings (`/config`) to it. |
+| **Desktop app** | `app/` | A small Tauri 2 app for macOS and Windows. Draws the pet in a transparent, always-on-top window, watches Claude Code sessions, and opens the right session on click. |
+
+The repository root is also a Claude Code plugin marketplace (`.claude-plugin/marketplace.json`). The default pet lives in `pets/tama/`. It is bundled with the app and also built into the binary. The plugin script tests live in `tests/plugin/`, outside the plugin, so they are not copied into every install.
+
+This document describes the code as it is. When the code and this file disagree, fix one of them.
+
+```mermaid
+flowchart LR
+    CC["Claude Code<br/>terminal, desktop app, VS Code"] -- "hook events (async)" --> EMIT["plugin/scripts/emit.sh"]
+    EMIT -- "POST /hook, 4 fields, token" --> APP["Tamagent app<br/>127.0.0.1:47823"]
+    CC -- "writes" --> REG["~/.claude/sessions/&lt;pid&gt;.json"]
+    REG -- "read every second" --> APP
+    CC -- "SessionStart hook (async)" --> START["plugin/scripts/start.sh"]
+    START -- "download, launch, POST /config" --> APP
+    PETS["~/.tamagent/pets<br/>~/.codex/pets<br/>bundled and built-in Tama"] --> APP
+    APP -- "click" --> JUMP["claude:// link, vscode:// link<br/>or terminal window"]
+```
+
+## Constants
+
+| Name | Value |
+|---|---|
+| Product name | `Tamagent` (binary `Tamagent`, `Tamagent.exe` on Windows) |
+| Plugin and marketplace name | `tamagent` |
+| App identifier | `com.lukamaga.tamagent` |
+| Local server | `http://127.0.0.1:47823` (loopback only) |
+| GitHub repository | `lukamaga/tamagent` |
+| Release assets the plugin downloads | `Tamagent-macos-universal.app.tar.gz`, `Tamagent-windows-x64.exe`, `SHA256SUMS` |
+| Release assets for manual install | `Tamagent-macos-universal.dmg`, `Tamagent-windows-x64-setup.exe` |
+| Install path, macOS | `$HOME/Applications/Tamagent.app` (`/Applications/Tamagent.app` is also found) |
+| Install path, Windows | `%LOCALAPPDATA%\Programs\Tamagent\Tamagent.exe` (`%LOCALAPPDATA%\Tamagent\Tamagent.exe`, where the NSIS setup installs, is also found) |
+| Token header file | `~/.tamagent/hook-header` (`%USERPROFILE%\.tamagent\hook-header` on Windows) |
+| User pets folder | `~/.tamagent/pets/<id>/` |
+| App settings | `settings.json` in the app config folder: `~/Library/Application Support/com.lukamaga.tamagent/` on macOS, `%APPDATA%\com.lukamaga.tamagent\` on Windows |
+
+Environment variables:
+
+| Variable | Read by | Meaning |
+|---|---|---|
+| `TAMAGENT_PORT` | app | Listen on this port instead of 47823. |
+| `CLAUDE_CONFIG_DIR` | app | Claude Code's config folder. The app reads `sessions/` inside it, else `~/.claude/sessions/`. `start.sh` clears it before it launches the app, so a start from a session reads the same folder as a start at login or by hand. |
+| `CLAUDE_CODE_ENTRYPOINT` | `emit.sh` | Set by Claude Code. When it starts with `sdk` (`claude -p`, the Agent SDK), `emit.sh` posts nothing. |
+| `TAMAGENT_URL` | plugin scripts | Talk to this base URL instead of `http://127.0.0.1:47823`. |
+| `TAMAGENT_APP` | `start.sh` | Full path of the app or exe to launch. When it is set and the file is missing, nothing is launched or downloaded. |
+| `TAMAGENT_NO_DOWNLOAD` | `start.sh` | When set, even to an empty value, never download a release. |
+| `CLAUDE_PLUGIN_DATA` | `start.sh` | Set by Claude Code. Holds the download stamp and the install lock; `~/.tamagent` when it is not set. |
+| `CLAUDE_PLUGIN_OPTION_PET`, `_SIZE`, `_SHOW` | `start.sh` | Set by Claude Code from the plugin's `userConfig`, only for values the user saved. |
+
+## Local HTTP protocol
+
+The app listens on `127.0.0.1` only (`server.rs`, built on `tiny_http`).
+
+| Method and path | Token | Body | Answer |
+|---|---|---|---|
+| `GET /health` | not needed | none | `200 {"name":"tamagent","version":"0.1.0"}` |
+| `POST /hook` | needed | `{"hook_event_name": "Stop", "session_id": "...", "cwd": "...", "notification_type": "..."}`: the four fields `emit.sh` copies from the hook input, each only when present | `204`, empty body; `400` when the body is not JSON |
+| `POST /config` | needed | `{"pet": "tama", "size": 120, "show": "with-claude"}` | `204`; `400` when the body is not JSON |
+| `GET /state` | needed | none | `200` JSON for debugging and tests: `pet` (state, bubble, token), `petId`, `sessions`, `claudeRunning`, `visible`, `hiddenForNow`, `hitRects`, `settings` |
+
+**Token.** After the bind succeeds, the app makes a new random token (64 hex digits) and writes the line `X-Tamagent-Token: <token>` to `~/.tamagent/hook-header`, through a temporary file and a rename, with mode 0600 on macOS. On Windows the file is in the user profile folder. `/hook`, `/config` and `/state` need that header. The plugin scripts send the file with `curl -H @<file>`, so the token never appears on a command line. If the file cannot be written, the app prints `tamagent: cannot write ...` on stderr and does not check the token.
+
+Refusals, checked in this order:
+
+| Request | Answer |
+|---|---|
+| Has an `Origin` header (any web page) | `403` |
+| `Host` is not `127.0.0.1`, `localhost` or `[::1]`, with any port (DNS rebinding) | `403` |
+| `/hook`, `/config` or `/state` without the right `X-Tamagent-Token` | `401` |
+| Body larger than 64 KiB | `413` |
+| Known path, wrong method | `405` |
+| Unknown path | `404` |
+
+A request with an `Origin` header, a foreign `Host` or without the right token is answered without reading its body. A request without `Host` is accepted, since browsers always send one. Requests are handled in order on one thread, except a request whose body is still on the socket (more than 1 KiB, chunked, or with `Expect`): it gets its own thread, so a client that stops sending cannot stall the others.
+
+`/config` fields are all optional. Empty strings are ignored. `size` may be a number or a numeric string; it is rounded and clamped to 64 to 320. `show` is used only when it is `with-claude` or `always`.
+
+The app never returns a hook decision. Hooks run with `"async": true`, so Claude Code does not read their output at all. A process that takes the port first cannot approve tools or inject text into a session. It does get the four fields the hooks send.
+
+## Sessions
+
+The app builds its session table (`sessions.rs`) from two sources.
+
+1. **Session registry.** Claude Code writes `~/.claude/sessions/<pid>.json` for every live session. A thread reads the `*.json` files every second and never opens the `*.key` files. Files larger than 256 KiB are skipped.
+   - Fields used: `pid`, `sessionId`, `cwd`, `kind`, `entrypoint` (`cli`, `claude-desktop`, `claude-vscode`, `sdk-*`), `hostSessionId` (`local_...` for the desktop app), `name`, `status` (`busy`, `idle`, `waiting`), `updatedAt`, `statusUpdatedAt`, `startedAt`.
+   - Skipped: files without `sessionId`.
+   - Ignored: a `kind` other than `interactive`, or an `entrypoint` that starts with `sdk` (`claude -p`, background and SDK sessions). The pet does not show these sessions, and hook events with their `session_id` are dropped. The set of ignored ids is replaced on every read.
+   - A file counts only while its `pid` is alive and the process started no later than `startedAt` plus 60 seconds. A younger process means the pid was reused after the session died. When the start time cannot be read, this check is skipped.
+   - On macOS the process must also run as the same user as the app. A pid that now belongs to another user is a dead session whose file was left behind.
+   - A session that was in the registry is dropped after 2 reads in a row without it (file gone or process exited). A file that Claude Code is rewriting can be missing for one read, and that read must not drop the session or its `done` or `failed` mark.
+   - The format is internal to Claude Code, so every field is optional and parsing never fails hard.
+2. **Hook events** posted to `/hook`. They add what the registry does not have: a finished turn, a failure, a new prompt.
+   - `emit.sh` posts only `hook_event_name`, `session_id`, `cwd` and `notification_type`, and the app reads only those. Prompts, tool input and the rest of the hook input never reach the app.
+   - `session_id` must be 1 to 128 ASCII letters, digits, `-` or `_`; other events are dropped.
+   - A `cwd` longer than 4096 bytes is ignored; the event still counts.
+   - Events for ignored sessions are dropped.
+
+| Hook event | Effect on the session | One-shot animation |
+|---|---|---|
+| `SessionStart` | create or refresh | `waving` |
+| `UserPromptSubmit` | status `busy`, clear `done` and `failed` | `jumping` |
+| `PermissionRequest`, `Notification` with `notification_type` `permission_prompt`, `elicitation_dialog` or `agent_needs_input` | status `waiting` | none |
+| `PostToolUseFailure` | none | `failed` (one loop) |
+| `Stop` | status `idle`, set `done` (unseen) | none |
+| `StopFailure` | status `idle`, set `failed` (unseen) | none |
+| `SessionEnd` | remove | none |
+| anything else | ignored | none |
+
+Rules:
+
+- The registry wins for `status`. The status from hooks is used only while the registry has none for that session.
+- Hooks win for `done` and `failed`. They are cleared when the user opens that session from the pet, when the session becomes `busy` again, or after 30 minutes.
+- A registry `busy` clears `done` and `failed` only when its `statusUpdatedAt` is newer than the mark, so a stale read right after `Stop` does not wipe a fresh `done`. Without `statusUpdatedAt`, a change to `busy` clears them.
+- A session known only from hooks (never seen in the registry) is dropped 2 hours after its last hook event, in case `SessionEnd` was lost.
+- At most 32 sessions are known only from hooks. Before a new one is added, the one with the oldest last hook event is dropped.
+- A session's label is the registry `name`, else the folder name of `cwd`, else `Claude`.
+
+## Pet state
+
+The pet shows one state for all sessions together, in this priority order:
+
+| Priority | Condition | Animation row | Bubble |
+|---|---|---|---|
+| 1 | any session `waiting` | `waiting` (loops) | "Needs you" / "Ждёт тебя" |
+| 2 | any session `busy` | `running` (loops) | none |
+| 3 | any unseen `failed` | `failed` (3 loops, then `idle`) | "Failed" / "Ошибка" |
+| 4 | any unseen `done` | `review` (3 loops, then `idle`) | "Done" / "Готово" |
+| 5 | otherwise | `idle` | none |
+
+- The bubble shows the status text, a middle dot and the label of the top-ranked session in that state, for example `Done · claude-pet`.
+- When more than one session needs attention (waiting, unseen failed or unseen done), it adds `+N`, where N is the number of the others: `Needs you · api +2`.
+- The bubble stays after the 3 loops of `failed` and `review`, until the mark is cleared.
+- A new `failed` or `done` mark changes the state's `token`, so the 3 loops play again.
+- Texts are Russian when the system language starts with `ru` (read once per run with `sys-locale`), English otherwise. All strings are in `texts.rs`.
+
+One-shot animations (`waving`, `jumping`, one `failed` loop) play once on top of the current state and then return to it. While the user drags the pet, it plays `running-right` or `running-left` by direction.
+
+**Reduced motion.** When the system asks for reduced motion (`prefers-reduced-motion` in the webview, and on macOS also `defaults read com.apple.universalaccess reduceMotion`, checked every 30 seconds), each animation holds its first frame for the length of one loop, drag animations are off, and, when the webview reports `prefers-reduced-motion`, the bubble appears without its slide-in.
+
+## Pets
+
+A pet is a folder with `pet.json` and a sprite sheet, in the Codex pet format. [pets.md](pets.md) is the guide for pet makers; this is the summary.
+
+- Cells of 192 x 208 pixels, 8 columns.
+- Version 1: 9 rows, 1536 x 1872. Version 2: 11 rows, 1536 x 2288, with `"spriteVersionNumber": 2` in `pet.json`. Rows 9 and 10 hold 16 look directions, clockwise from up in steps of 22.5 degrees.
+- Rows 0 to 8: `idle`, `running-right`, `running-left`, `waving`, `jumping`, `failed`, `waiting`, `running`, `review`.
+- Frames per row: 6, 8, 8, 4, 5, 8, 6, 6, 6.
+- Frame durations in milliseconds:
+
+| Row | Durations |
+|---|---|
+| idle | 280, 110, 110, 140, 140, 320 |
+| running-right, running-left | 120 each, last 220 |
+| waving | 140 each, last 280 |
+| jumping | 140 each, last 280 |
+| failed | 140 each, last 240 |
+| waiting | 150 each, last 260 |
+| running | 120 each, last 220 |
+| review | 150 each, last 280 |
+
+`pet.json` fields (`pets.rs`):
+
+| Field | Default | Rule |
+|---|---|---|
+| `id` | the folder name | |
+| `displayName` | the id | shown in the menu |
+| `description` | empty | |
+| `spriteVersionNumber` | 1 | 1 or 2; accepted only when the image size agrees |
+| `spritesheetPath` | `spritesheet.webp`, else `spritesheet.png` | relative, inside the pet folder, `.webp` or `.png` |
+| `pixelArt` | `false` | `true` turns on nearest-neighbour scaling |
+
+`pet.json` and the sheet must be regular files: devices, FIFOs and folders are refused, also behind a symlink. `pet.json` may be at most 64 KiB. The sheet's size is read from its first 4 KiB when the folders are scanned. The whole sheet, at most 32 MiB, is read when the pet is shown and goes to the webview as a `data:` URL.
+
+Pets are searched in this order, and the first folder with a given `id` wins. Inside a folder, pets are sorted by folder name.
+
+1. `~/.tamagent/pets/<id>/`
+2. `~/.codex/pets/<id>/` (pets made with Create pet in Codex)
+3. pets bundled with the app: the repository's `pets/` folder, copied to `pets/` in the app resources (`tauri.conf.json`, `bundle.resources`). Today that is `tama`, the default pet.
+4. Tama built into the binary (`pets.rs`, `include_bytes!` of `pets/tama`). It is added only when no folder has a pet with the id `tama`, for example for the bare Windows exe that the plugin downloads, which has no `pets` folder beside it.
+
+The folders are scanned again every 15 seconds. A pet that fails to load is skipped, and the reason is printed once on stderr (`tamagent: skipping pet ...`).
+
+The selected pet is the configured one, else the first pet in `~/.tamagent/pets`, else the first in `~/.codex/pets`, else `tama`, else the first pet found. Because of the built-in Tama there is always a pet; only if it failed to load would the window stay hidden.
+
+**Look directions.** With a version 2 pet, the app reads the global cursor position every 40 ms. Only while the pet state is `idle`, it sends the position to the webview, at most every 100 ms and only when it moved. So the pet does not look around while a Done or Failed bubble shows, also after the 3 loops. The webview then picks a look cell. Inside a dead zone with a radius of 0.6 x the pet width around the pet centre it shows `idle`. Outside, it shows look cell `round(angle / 22.5) mod 16`, where `angle = atan2(dx, -dy)` in degrees from up, clockwise; cells 0 to 7 are row 9 and 8 to 15 are row 10. After 1.2 s without cursor movement it goes back to `idle`.
+
+## Window
+
+- Transparent, no decorations, no shadow, not resizable, always on top, hidden from the taskbar and the Dock (macOS activation policy `Accessory` and `LSUIElement` in `Info.plist`), not focusable, accepts the first click. On macOS it is on every Space.
+- **Windows.** Windows gives a shown window a taskbar button again, so the app hides it again after every show. The window still shows in Alt+Tab and stays on one virtual desktop; that needs an owned or tool window, which the app does not use yet.
+- **Size.** The pet is `size` logical pixels wide (default 120, range 64 to 320) and `size x 208 / 192` high, at the bottom centre of the window. The window is `max(size, 220)` wide, so the bubble text fits, and 40 pixels taller than the pet, for the bubble. A size change keeps the pet centre in place.
+- **Bubble.** A dark pill (`rgba(22, 22, 26, 0.86)`, white 12 px system font, padding 4 x 10) just above the visible sprite. A long label is cut with an ellipsis; the `+N` count stays visible.
+- **Click-through.** The webview reports hit rects: the union of the opaque pixels (alpha above 24) of all cells, plus 4 pixels, and the bubble. The app polls the cursor every 40 ms and makes the window ignore the mouse whenever the cursor is outside them. Clicks on empty space go to the app underneath. During a drag the window never switches to click-through.
+  - The window position and scale are cached and read again after a move, a resize or a scale change, and every 2 seconds, so each poll makes one call.
+  - On macOS the cursor position comes in the primary display's scale and the window position in the window's own scale. The hit test divides each by its own scale, so it also works with displays of different scale. On Windows both are physical pixels.
+- **Drag.** Press and move more than 4 pixels to drag with the system window drag. Without movement, the press is a click. A drag ends when the window has not moved for 350 ms; then the position is saved. Moves the app makes itself are ignored for 500 ms.
+- **Position.** Saved as the pet centre in physical screen pixels, restored on start. If the saved point is outside every connected display, the pet goes to the bottom right corner of the primary display's work area: the window's right edge, not just the pet, and the pet's bottom 16 logical pixels from the edges, so a wide bubble is not cut off. With displays of different scale, the restored position can land on another display; the pet stays visible.
+- **Visibility.** Checked every 2 seconds. With `show = "with-claude"` (default) the pet is visible while any process named `claude` or `Claude` (`claude.exe` on Windows, any case) runs, or while the registry lists a live session. The second rule covers a CLI installed with npm, which runs as `node`. Closing the Claude window keeps the desktop app running, so the pet stays until Claude quits. With `show = "always"` it is always visible. "Hide for now" hides it in both modes until the pet state changes, until "Show pet" in the menu, or until the app is launched again.
+- **Single instance.** A second launch does not start a second app; it shows the pet again.
+
+## Click: open the right session
+
+1. Rank sessions: `waiting` first (the one waiting longest first), then unseen `failed` (newest first), then unseen `done` (newest first), then `busy`, then `idle`, each with the latest `updatedAt` first.
+2. Open the top one (`focus.rs`):
+
+| Host | Detected by | How it is opened |
+|---|---|---|
+| Claude desktop app | `entrypoint` that starts with `claude-desktop`, or `local-agent`, and a `hostSessionId` | macOS: `open -b com.anthropic.claudefordesktop`, then `open "claude://code/continue?session=<hostSessionId>"`. Windows: open the same `claude://` link. |
+| VS Code extension | `entrypoint` `claude-vscode` | `vscode://anthropic.claude-code/open?session=<sessionId>` |
+| Terminal | `entrypoint` `cli`, or any other entrypoint with a `pid` | Walk `pid` and its parents, at most 32 steps, as described below. macOS: `open -a` the app bundle found. Windows: restore and bring to the front the window found. |
+| No session | | Open the Claude desktop app: macOS `open -b com.anthropic.claudefordesktop`, Windows `claude://`. On Windows the link is opened only when a `claude:` handler is registered (`HKEY_CLASSES_ROOT\claude`); without one nothing opens and an error is logged, instead of a "get an app" dialog. |
+
+The terminal walk:
+
+- **macOS.** The walk starts at the parent of the session's process, because a session that the Claude app hosts runs from a background-only bundle inside that app. It skips processes of other users and runs `open -a` on the outermost `.app` bundle of the first process that runs inside one. When sysinfo cannot read a parent, for example the root-owned `login` between Terminal and the shell, `/bin/ps -o ppid=` gives it.
+- **Windows.** The walk starts at the session's process and picks the first visible, unowned top-level window of a process on the walk. It stops at `explorer.exe` (a shell started from the Start menu or Win+R), and at a parent that started after its child, which is a reused pid. If Windows refuses `SetForegroundWindow`, the app sends an Alt key press and tries once more. Before it opens a link, it calls `AllowSetForegroundWindow(ASFW_ANY)`, so the app that handles the link can come to the front. With several windows in one Windows Terminal or VS Code process, the first one found wins.
+
+3. Mark that session as seen.
+
+Ids go into URLs only when they are 1 to 200 ASCII letters, digits, `-` or `_`. A desktop session without a valid `hostSessionId` opens the Claude app; a VS Code session without a valid id and a session without a `pid` do nothing.
+
+`claude://code/continue` is the link the desktop app uses in its own Dock menu. It is not documented, so it may change. The terminal walk follows the idea of kill4n/codepets (MIT); see [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md).
+
+## Menu
+
+Right-click on the pet and the tray (menu bar) icon show the same native menu (`menu.rs`). On macOS the tray icon is a template image; on Windows it is the app icon. A left click on the tray icon also opens the menu.
+
+| Item | English | Russian |
+|---|---|---|
+| Open the top-ranked session | Open session | Открыть сессию |
+| Submenu: every session as `label · status`, sorted by status, then label; click to open | Sessions | Сессии |
+| Submenu: every pet found, check mark on the current one | Pet | Питомец |
+| Submenu: Small 96, Medium 120, Large 176, Huge 240 | Size | Размер |
+| Submenu: With Claude, Always | Show | Показывать |
+| Checkbox | Launch at login | Запускать при входе |
+| Hide the pet; while hidden the item reads "Show pet" / "Показать питомца" | Hide for now | Скрыть пока |
+| | Quit Tamagent | Выйти из Tamagent |
+
+Status words in the Sessions submenu: Needs you, Failed, Done, Working, Idle (Ждёт тебя, Ошибка, Готово, Работает, Ждёт). Empty submenus show a disabled "No sessions" or "No pets found".
+
+## Settings
+
+`settings.json` in the app config folder (`settings.rs`): `pet` (empty means automatic), `size`, `show`, `position`, `launchAtLogin`, `lastPluginConfig`. It is written through a temporary file. Values a hand edit could break are repaired on load. For `launchAtLogin` the system is the truth: the app asks the autostart plugin (a LaunchAgent on macOS, the Run registry key on Windows) on start.
+
+The plugin settings arrive with `POST /config` on every session start. The app applies a field only when it differs from `lastPluginConfig`, then stores the new `lastPluginConfig`. A change made in `/config` wins once, and a later change from the menu stays until `/config` changes again.
+
+## Plugin
+
+- `.claude-plugin/plugin.json`: name `tamagent`, display name `Tamagent`, MIT, `network.hosts` (`127.0.0.1`, `github.com`, `*.githubusercontent.com`), and `userConfig`:
+  - `pet`: string, default empty (automatic);
+  - `size`: number, 64 to 320, default 120;
+  - `show`: string with `options` `with-claude` and `always`, default `with-claude`. `options` needs Claude Code 2.1.271 or later.
+- `.claude-plugin/icon.png`: 512 x 512, the app icon.
+- `hooks/hooks.json`: command hooks with `"async": true`:
+  - `SessionStart` runs `sh start.sh; sh emit.sh` as one command;
+  - `UserPromptSubmit`, `PermissionRequest`, `Notification`, `PostToolUseFailure`, `Stop`, `StopFailure` and `SessionEnd` run `sh emit.sh`.
+- `scripts/emit.sh`:
+  - exits at once when `CLAUDE_CODE_ENTRYPOINT` starts with `sdk` (`claude -p`, the Agent SDK) or when `curl` is missing;
+  - copies `hook_event_name`, `session_id`, `cwd` and `notification_type` from stdin into a new JSON object with a POSIX `awk` step, values as they are, and drops the rest;
+  - posts it to `/hook` with `curl -q -s --noproxy '*' --max-time 2`, plus `-H @<header file>` when the token file exists. On Windows the file is `%USERPROFILE%\.tamagent\hook-header`, passed through `cygpath -m`;
+  - prints nothing and always exits 0.
+  - A `claude -p` started inside a session inherits that session's entrypoint, so its events still reach the pet.
+- `scripts/start.sh` never reads stdin, so `emit.sh` still gets the hook input after it. It prints nothing and always exits 0.
+  1. If `/health` answers with `"name":"tamagent"`, post the config and exit.
+  2. Otherwise launch the installed app. macOS looks in `~/Applications`, then `/Applications`. Windows looks for `%LOCALAPPDATA%\Tamagent\Tamagent.exe` (NSIS setup), then `%LOCALAPPDATA%\Programs\Tamagent\Tamagent.exe`. `CLAUDE_CONFIG_DIR` is cleared first. macOS starts it with `open -g`, Windows with `MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*' cmd /c start "" "<windows path>"`.
+  3. If no app is installed, download the release asset for this system from `https://github.com/lukamaga/tamagent/releases/latest/download/` (HTTPS only), check it against `SHA256SUMS`, install it in the install path, and launch it.
+     - One install at a time: the script takes the lock folder `install.lock` in the data folder with `mkdir`, which is atomic, and removes it on exit. A lock older than 60 minutes counts as stale. Without the lock it does nothing.
+     - At most one download attempt per hour, counted with the stamp file `last-download-attempt`.
+  4. Wait up to 5 seconds for `/health`, then post the config.
+- Both scripts post with the token header from the token file when it exists.
+- The config body has only the options Claude Code exported; `size` is sent as an integer. Claude Code does not export defaults, so the app uses its own, which are the same.
+- Both scripts run under `sh` on macOS and under Git Bash on Windows, which is the shell Claude Code uses for hooks there.
+- `tests/plugin/run.sh`, at the repository root, runs the script tests against a stub server, under every shell it finds: `sh tests/plugin/run.sh`.
+
+## Release
+
+`.github/workflows/release.yml` runs on a `v*` tag that matches the version in `tauri.conf.json` and `Cargo.toml`. It builds a universal macOS app (`npx tauri build --target universal-apple-darwin --bundles app,dmg`, signed ad hoc, not notarized) and the Windows exe and NSIS setup, and publishes them with `SHA256SUMS`. `SHA256SUMS` comes from the same release, so it catches broken downloads; it does not prove who published them.
