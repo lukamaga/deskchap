@@ -299,6 +299,7 @@ assets/brand/                     app icon, tray icons, tama.svg, palette
 tools/make_tama.py                draws Tama, the brand art and the previews
 tools/make_demo.py                makes docs/media/demo.gif from the real atlas
 tests/plugin/                     hook script tests with a stub app and fake system tools
+tests/app/smoke.py                starts a built app and checks it end to end
 docs/                             architecture, pet format, media
 .github/workflows/                CI and release builds
 ```
@@ -323,9 +324,10 @@ claude plugin validate --strict ./plugin
 claude plugin validate --strict .
 python3 tools/make_tama.py          # rebuild Tama, the brand art and the previews (Pillow)
 python3 tools/make_demo.py          # rebuild docs/media/demo.gif (Pillow)
+python3 tests/app/smoke.py app/src-tauri/target/debug/Tamagent   # after: cd app && npx tauri build --debug --no-bundle
 ```
 
-[app/README.md](app/README.md) has a smoke test against a built app on a spare port. CI runs the format check, clippy and the unit tests on macOS and Windows, the plugin tests on macOS and Linux, `claude plugin validate`, and a check that fails on an em or en dash in any text file.
+[app/README.md](app/README.md) has a smoke test against a built app on a spare port. CI runs the format check, clippy and the unit tests on macOS and Windows, then starts the real app there with `tests/app/smoke.py` (health, token, a fake session, hook events, settings), the plugin tests on macOS and Linux, `claude plugin validate`, and a check that fails on an em or en dash in any text file.
 
 To report a bug or propose a change, see [CONTRIBUTING.md](CONTRIBUTING.md).
 

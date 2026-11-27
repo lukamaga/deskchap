@@ -27,6 +27,7 @@ cargo clippy --all-targets -- -D warnings
 cargo test
 cd ../..
 sh tests/plugin/run.sh
+python3 tests/app/smoke.py app/src-tauri/target/debug/Tamagent   # quit a running Tamagent first
 claude plugin validate --strict ./plugin
 claude plugin validate --strict .
 ```

@@ -384,7 +384,14 @@ for i in 1 2 3; do
     FIXTURES="$FX" "$SH" "$START" &
 done
 wait
-check "one download, one app, nothing nested" '[ "$(grep -c "releases/latest/download/Tamagent" "$FAKE_LOG.curl")" = 1 ] && [ -d "$W/home/Applications/Tamagent.app" ] && [ ! -e "$W/home/Applications/Tamagent.app/Tamagent.app" ]'
+parallel_ok='[ "$(grep -c "releases/latest/download/Tamagent" "$FAKE_LOG.curl")" = 1 ] && [ -d "$W/home/Applications/Tamagent.app" ] && [ ! -e "$W/home/Applications/Tamagent.app/Tamagent.app" ]'
+check "one download, one app, nothing nested" "$parallel_ok"
+if ! eval "$parallel_ok"; then
+  # Details for a failure that has shown up only on some runners.
+  echo "   downloads: $(grep -c "releases/latest/download/Tamagent" "$FAKE_LOG.curl")"
+  ls -la "$W/home/Applications" "$W/data" 2>&1 | sed 's/^/   /'
+  sed 's/^/   log: /' "$FAKE_LOG"
+fi
 check "no lock or temp dir left" '[ -z "$(ls "$W/data" | grep -v last-download-attempt)" ]'
 
 echo "== start.sh, default data dir is ~/.tamagent"
