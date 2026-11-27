@@ -1,0 +1,18 @@
+# Dependencies
+node_modules/
+
+# Rust and Tauri build output
+target/
+app/src-tauri/gen/schemas/
+
+# Release files staged by hand (the release workflow writes dist/ too)
+/dist/
+
+# Python
+__pycache__/
+*.pyc
+
+# OS files
+.DS_Store
+Thumbs.db
+desktop.ini

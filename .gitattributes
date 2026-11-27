@@ -1,0 +1,25 @@
+# Text files are stored and checked out with LF on every platform. The hook
+# scripts run under sh and Git Bash, which fail on CRLF, and the Windows CI
+# job should see the same bytes as macOS.
+* text=auto eol=lf
+
+*.sh text eol=lf
+*.py text eol=lf
+tests/plugin/fakes/* text eol=lf
+
+# Binary assets: no line ending changes, no text diffs or merges.
+*.png binary
+*.webp binary
+*.gif binary
+*.jpg binary
+*.jpeg binary
+*.ico binary
+*.icns binary
+*.dmg binary
+*.exe binary
+*.gz binary
+*.zip binary
+*.ttf binary
+*.otf binary
+*.woff binary
+*.woff2 binary
