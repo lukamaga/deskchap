@@ -1,0 +1,751 @@
+//! Tamagent: a desktop pet for Claude Code.
+//!
+//! Threads: the HTTP server, the registry reader (1 s), the visibility check (2 s)
+//! and the cursor poll (40 ms). They share `Core` behind one mutex.
+//! Rule: never call a Tauri window or menu API while holding that mutex, because
+//! those calls may wait for the main thread, which may be waiting for the mutex.
+//! Changes to the tray menu, the `pet-state` event and show/hide run on the main
+//! thread and read the latest state there, so they are applied in order.
+
+mod focus;
+mod geometry;
+mod menu;
+mod pets;
+mod server;
+mod sessions;
+mod settings;
+mod texts;
+mod visibility;
+
+use geometry::{Rect, BUBBLE_SPACE};
+use serde_json::{json, Value};
+use settings::Settings;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System};
+use tauri::tray::TrayIconBuilder;
+use tauri::{
+    AppHandle, Emitter, LogicalSize, Manager, PhysicalPosition, WebviewUrl, WebviewWindowBuilder, WindowEvent,
+};
+use tauri_plugin_autostart::ManagerExt;
+
+const PET_WINDOW: &str = "pet";
+const TRAY_ID: &str = "tamagent";
+
+fn now_ms() -> i64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)
+}
+
+/// Shared app state.
+struct Core {
+    sessions: sessions::Sessions,
+    settings: Settings,
+    settings_path: PathBuf,
+    pet_roots: Vec<(PathBuf, &'static str)>,
+    pets: Vec<pets::PetInfo>,
+    pet_errors: Vec<String>,
+    pet: Option<pets::PetInfo>,
+    pet_state: sessions::PetState,
+    hidden_for_now: bool,
+    claude_running: bool,
+    visible: bool,
+    hit_rects: Vec<Rect>,
+    moves: geometry::MoveTracker,
+    tray_model: menu::MenuModel,
+    reduced_motion: bool,
+    /// Set when the window moved or changed scale, so the cursor poll reads its
+    /// position again.
+    window_moved: bool,
+}
+
+impl Core {
+    fn menu_model(&self) -> menu::MenuModel {
+        let t = texts::get();
+        let mut ranked = self.sessions.ranked();
+        // Category, then label: a stable order that does not jump on every update.
+        ranked.sort_by_key(|s| (s.category(), s.label()));
+        let sessions = ranked
+            .iter()
+            .map(|s| {
+                let status = match s.category() {
+                    0 => t.needs_you,
+                    1 => t.failed,
+                    2 => t.done,
+                    3 => t.status_busy,
+                    _ => t.status_idle,
+                };
+                (s.session_id.clone(), format!("{} \u{b7} {status}", s.label()))
+            })
+            .collect();
+        menu::MenuModel {
+            sessions,
+            pets: self.pets.iter().map(|p| (p.id.clone(), p.display_name.clone())).collect(),
+            pet: self.pet.as_ref().map(|p| p.id.clone()),
+            size: self.settings.size,
+            show: self.settings.show.clone(),
+            launch_at_login: self.settings.launch_at_login,
+            hidden: self.hidden_for_now,
+        }
+    }
+
+    fn state_json(&self) -> Value {
+        let sessions: Vec<Value> = self
+            .sessions
+            .ranked()
+            .iter()
+            .map(|s| {
+                json!({
+                    "sessionId": s.session_id,
+                    "label": s.label(),
+                    "status": s.status(),
+                    "done": s.done_at.is_some(),
+                    "failed": s.failed_at.is_some(),
+                    "entrypoint": s.entrypoint,
+                    "pid": s.pid,
+                    "inRegistry": s.in_registry,
+                    "updatedAt": s.updated_at,
+                })
+            })
+            .collect();
+        json!({
+            "pet": self.pet_state,
+            "petId": self.pet.as_ref().map(|p| &p.id),
+            "sessions": sessions,
+            "claudeRunning": self.claude_running,
+            "visible": self.visible,
+            "hiddenForNow": self.hidden_for_now,
+            "hitRects": self.hit_rects,
+            "settings": self.settings,
+        })
+    }
+}
+
+#[derive(Clone)]
+struct Shared(Arc<Mutex<Core>>);
+
+impl Shared {
+    fn lock(&self) -> MutexGuard<'_, Core> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner())
+    }
+}
+
+fn core(app: &AppHandle) -> Shared {
+    app.state::<Shared>().inner().clone()
+}
+
+/// Recomputes the pet state, pushes changes to the frontend and the tray, and
+/// applies the visibility rule.
+fn refresh(app: &AppHandle) {
+    let shared = core(app);
+    let (state_changed, tray_changed) = {
+        let mut c = shared.lock();
+        c.sessions.expire(now_ms());
+        let st = c.sessions.aggregate(texts::get());
+        if st.state != c.pet_state.state {
+            // "Hide for now" lasts until the next state change.
+            c.hidden_for_now = false;
+        }
+        let state_changed = st != c.pet_state;
+        c.pet_state = st;
+        let model = c.menu_model();
+        let tray_changed = model != c.tray_model;
+        if tray_changed {
+            c.tray_model = model;
+        }
+        (state_changed, tray_changed)
+    };
+    if state_changed || tray_changed {
+        let a = app.clone();
+        let _ = app.run_on_main_thread(move || apply_ui(&a, state_changed, tray_changed));
+    }
+    apply_visibility(app);
+}
+
+/// Main thread only. Sends the current pet state and sets the current tray menu.
+fn apply_ui(app: &AppHandle, state: bool, tray: bool) {
+    let (st, model) = {
+        let shared = core(app);
+        let c = shared.lock();
+        (state.then(|| c.pet_state.clone()), tray.then(|| c.tray_model.clone()))
+    };
+    if let Some(st) = st {
+        let _ = app.emit("pet-state", &st);
+    }
+    if let Some(m) = model {
+        if let (Some(tray), Ok(menu)) = (app.tray_by_id(TRAY_ID), menu::build(app, &m, texts::get())) {
+            let _ = tray.set_menu(Some(menu));
+        }
+    }
+}
+
+fn apply_visibility(app: &AppHandle) {
+    let changed = {
+        let shared = core(app);
+        let mut c = shared.lock();
+        let want = visibility::should_show(&c.settings.show, c.claude_running, c.hidden_for_now, c.pet.is_some());
+        let changed = want != c.visible;
+        c.visible = want;
+        changed
+    };
+    if changed {
+        let a = app.clone();
+        let _ = app.run_on_main_thread(move || {
+            let want = core(&a).lock().visible;
+            let Some(w) = a.get_webview_window(PET_WINDOW) else { return };
+            if want {
+                let _ = w.show();
+                // Windows gives a shown top-level window a taskbar button again.
+                #[cfg(windows)]
+                let _ = w.set_skip_taskbar(true);
+            } else {
+                let _ = w.hide();
+            }
+        });
+    }
+}
+
+/// Finds pets again and switches the pet when the selection changed.
+fn rescan_pets(app: &AppHandle) {
+    let shared = core(app);
+    let roots = shared.lock().pet_roots.clone();
+    let (mut found, errors) = pets::discover(&roots);
+    pets::add_builtin(&mut found);
+    let changed = {
+        let mut c = shared.lock();
+        if errors != c.pet_errors {
+            for e in &errors {
+                eprintln!("tamagent: skipping pet {e}");
+            }
+            c.pet_errors = errors;
+        }
+        c.pets = found;
+        let selected = pets::select(&c.pets, &c.settings.pet).cloned();
+        let changed = selected != c.pet;
+        c.pet = selected;
+        changed
+    };
+    if changed {
+        let _ = app.emit("pet-changed", ());
+    }
+}
+
+/// Changes settings, saves them and applies what changed.
+fn update_settings(app: &AppHandle, f: impl FnOnce(&mut Settings)) {
+    let shared = core(app);
+    let (before, after) = {
+        let mut c = shared.lock();
+        let before = c.settings.clone();
+        f(&mut c.settings);
+        (before, c.settings.clone())
+    };
+    if before == after {
+        return;
+    }
+    save_settings(&shared);
+    if before.pet != after.pet {
+        let changed = {
+            let mut c = shared.lock();
+            let selected = pets::select(&c.pets, &c.settings.pet).cloned();
+            let changed = selected != c.pet;
+            c.pet = selected;
+            changed
+        };
+        if changed {
+            let _ = app.emit("pet-changed", ());
+        }
+    }
+    if before.size != after.size {
+        resize_window(app, before.size, after.size);
+        let _ = app.emit("pet-changed", ());
+    }
+    refresh(app);
+}
+
+/// Saves the current settings. One save at a time, and each writes the latest
+/// values, so two threads saving together cannot leave the older ones on disk.
+fn save_settings(shared: &Shared) {
+    static SAVING: Mutex<()> = Mutex::new(());
+    let _one_at_a_time = SAVING.lock().unwrap_or_else(|e| e.into_inner());
+    let (path, latest) = {
+        let c = shared.lock();
+        (c.settings_path.clone(), c.settings.clone())
+    };
+    if let Err(e) = settings::save(&path, &latest) {
+        eprintln!("tamagent: cannot save settings: {e}");
+    }
+}
+
+/// Resizes the window and keeps the pet centre where it was.
+fn resize_window(app: &AppHandle, old: u32, new: u32) {
+    let Some(w) = app.get_webview_window(PET_WINDOW) else { return };
+    let (Ok(sf), Ok(pos)) = (w.scale_factor(), w.outer_position()) else { return };
+    let (ox, oy) = geometry::center_offset(old);
+    let (cx, cy) = (pos.x as f64 + ox * sf, pos.y as f64 + oy * sf);
+    let (nw, nh) = geometry::window_size(new);
+    let (nx, ny) = geometry::center_offset(new);
+    core(app).lock().moves.programmatic(Instant::now());
+    let _ = w.set_size(LogicalSize::new(nw, nh));
+    let _ = w.set_position(PhysicalPosition::new((cx - nx * sf).round() as i32, (cy - ny * sf).round() as i32));
+}
+
+/// Restores the saved position, or the bottom-right corner when it is off every display.
+fn place_window(app: &AppHandle) {
+    let Some(w) = app.get_webview_window(PET_WINDOW) else { return };
+    let monitors = app.available_monitors().unwrap_or_default();
+    let Some(primary) = app.primary_monitor().ok().flatten().or_else(|| monitors.first().cloned()) else { return };
+    let rect = |p: &PhysicalPosition<i32>, s: &tauri::PhysicalSize<u32>| Rect {
+        x: p.x as f64,
+        y: p.y as f64,
+        w: s.width as f64,
+        h: s.height as f64,
+    };
+    let rects: Vec<Rect> = monitors.iter().map(|m| rect(m.position(), m.size())).collect();
+    let work = rect(&primary.work_area().position, &primary.work_area().size);
+    let (size, saved) = {
+        let shared = core(app);
+        let c = shared.lock();
+        (c.settings.size, c.settings.position.map(|p| (p.x as f64, p.y as f64)))
+    };
+    let (cx, cy) = geometry::restore_center(saved, &rects, work, size, primary.scale_factor());
+    let scale = monitors
+        .iter()
+        .zip(&rects)
+        .find(|(_, r)| r.contains(cx, cy))
+        .map(|(m, _)| m.scale_factor())
+        .unwrap_or(primary.scale_factor());
+    let (ox, oy) = geometry::center_offset(size);
+    core(app).lock().moves.programmatic(Instant::now());
+    let _ = w.set_position(PhysicalPosition::new((cx - ox * scale).round() as i32, (cy - oy * scale).round() as i32));
+}
+
+fn save_position(app: &AppHandle) {
+    let Some(w) = app.get_webview_window(PET_WINDOW) else { return };
+    let (Ok(sf), Ok(pos)) = (w.scale_factor(), w.outer_position()) else { return };
+    let size = core(app).lock().settings.size;
+    let (ox, oy) = geometry::center_offset(size);
+    let p =
+        settings::Position { x: (pos.x as f64 + ox * sf).round() as i32, y: (pos.y as f64 + oy * sf).round() as i32 };
+    update_settings(app, |s| s.position = Some(p));
+}
+
+/// Opens a session (the top-ranked one when `id` is `None`) and marks it seen.
+fn open_session(app: &AppHandle, id: Option<String>) {
+    let (route, seen) = {
+        let shared = core(app);
+        let c = shared.lock();
+        let s = match &id {
+            Some(id) => c.sessions.get(id),
+            None => c.sessions.ranked().first().copied(),
+        };
+        (focus::route(s), s.map(|s| s.session_id.clone()))
+    };
+    if let Err(e) = focus::open(&route) {
+        eprintln!("tamagent: cannot open {route:?}: {e}");
+    }
+    if let Some(id) = seen {
+        core(app).lock().sessions.mark_seen(&id);
+    }
+    refresh(app);
+}
+
+fn spawn_open(app: &AppHandle, id: Option<String>) {
+    let app = app.clone();
+    std::thread::spawn(move || open_session(&app, id));
+}
+
+fn toggle_login(app: &AppHandle) {
+    let enable = !core(app).lock().settings.launch_at_login;
+    let auto = app.autolaunch();
+    let result = if enable { auto.enable() } else { auto.disable() };
+    match result {
+        Ok(()) => update_settings(app, |s| s.launch_at_login = enable),
+        Err(e) => eprintln!("tamagent: launch at login: {e}"),
+    }
+}
+
+/// The menu toggles a check mark itself when it is clicked, even when the
+/// setting does not change. Rebuilding the tray menu puts the marks right again.
+fn rebuild_tray(app: &AppHandle) {
+    core(app).lock().tray_model = Default::default();
+    refresh(app);
+}
+
+fn on_menu(app: &AppHandle, id: &str) {
+    use menu::Action;
+    match menu::parse_id(id) {
+        Some(Action::OpenTop) => spawn_open(app, None),
+        Some(Action::OpenSession(id)) => spawn_open(app, Some(id)),
+        Some(Action::Pet(id)) => {
+            update_settings(app, |s| s.pet = id);
+            rebuild_tray(app);
+        }
+        Some(Action::Size(n)) => {
+            update_settings(app, |s| s.size = n.clamp(settings::MIN_SIZE, settings::MAX_SIZE));
+            rebuild_tray(app);
+        }
+        Some(Action::Show(v)) if settings::valid_show(&v) => {
+            update_settings(app, |s| s.show = v);
+            rebuild_tray(app);
+        }
+        Some(Action::ToggleLogin) => {
+            toggle_login(app);
+            rebuild_tray(app);
+        }
+        Some(Action::Hide) => {
+            core(app).lock().hidden_for_now = true;
+            refresh(app);
+        }
+        Some(Action::ShowPet) => {
+            core(app).lock().hidden_for_now = false;
+            refresh(app);
+        }
+        Some(Action::Quit) => app.exit(0),
+        _ => {}
+    }
+}
+
+/// macOS keeps "Reduce motion" in the universal access defaults. The webview's
+/// `prefers-reduced-motion` usually reflects it too; this is a second source.
+fn system_reduced_motion() -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("defaults")
+            .args(["read", "com.apple.universalaccess", "reduceMotion"])
+            .output()
+            .map(|o| String::from_utf8_lossy(&o.stdout).trim() == "1")
+            .unwrap_or(false)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        false
+    }
+}
+
+/// `$CLAUDE_CONFIG_DIR/sessions` or `~/.claude/sessions`.
+fn registry_dir(home: &Path) -> PathBuf {
+    std::env::var_os("CLAUDE_CONFIG_DIR")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| home.join(".claude"))
+        .join("sessions")
+}
+
+fn registry_loop(app: AppHandle, dir: PathBuf) {
+    let mut sys = System::new();
+    let mut tick: u64 = 0;
+    #[cfg(target_os = "macos")]
+    let me = focus::own_uid();
+    loop {
+        let (ignored, entries): (Vec<_>, Vec<_>) =
+            sessions::read_registry_dir(&dir).into_iter().partition(|e| e.ignored);
+        let pids: Vec<Pid> = entries.iter().filter_map(|e| e.pid).map(Pid::from_u32).collect();
+        sys.refresh_processes_specifics(ProcessesToUpdate::Some(&pids), true, ProcessRefreshKind::nothing());
+        let live = entries
+            .into_iter()
+            .filter(|e| {
+                e.pid.and_then(|p| sys.process(Pid::from_u32(p))).is_some_and(|proc_| {
+                    // A pid that now belongs to another user is a dead session whose
+                    // file was left behind. macOS hides those processes' details.
+                    #[cfg(target_os = "macos")]
+                    if me.is_some() && proc_.user_id() != me.as_ref() {
+                        return false;
+                    }
+                    sessions::pid_matches(Some(proc_.start_time()), e.started_at)
+                })
+            })
+            .collect();
+        {
+            let shared = core(&app);
+            let mut c = shared.lock();
+            c.sessions.set_ignored(ignored.into_iter().map(|e| e.session_id).collect());
+            c.sessions.apply_registry(live, now_ms());
+        }
+        if tick.is_multiple_of(15) {
+            rescan_pets(&app);
+        }
+        refresh(&app);
+        tick += 1;
+        std::thread::sleep(Duration::from_secs(1));
+    }
+}
+
+fn visibility_loop(app: AppHandle) {
+    let mut sys = System::new();
+    let mut tick: u64 = 0;
+    loop {
+        let running = visibility::claude_running(&mut sys);
+        let reduced = tick.is_multiple_of(15).then(system_reduced_motion);
+        let reduced_changed = {
+            let shared = core(&app);
+            let mut c = shared.lock();
+            // A CLI installed with npm runs as `node`; the registry still lists it.
+            c.claude_running = running || c.sessions.any_in_registry();
+            match reduced {
+                Some(r) if r != c.reduced_motion => {
+                    c.reduced_motion = r;
+                    Some(r)
+                }
+                _ => None,
+            }
+        };
+        if let Some(r) = reduced_changed {
+            let _ = app.emit("reduced-motion", r);
+        }
+        apply_visibility(&app);
+        tick += 1;
+        std::thread::sleep(Duration::from_secs(2));
+    }
+}
+
+/// The scale of `cursor_position()`. On macOS tao gives the cursor in points times
+/// the primary display's scale, but the window position in points times the
+/// window's own scale, which differ on mixed-DPI setups. On Windows both are
+/// physical pixels.
+fn cursor_scale(app: &AppHandle, window_scale: f64) -> f64 {
+    #[cfg(target_os = "macos")]
+    {
+        app.primary_monitor().ok().flatten().map(|m| m.scale_factor()).unwrap_or(window_scale)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = app;
+        window_scale
+    }
+}
+
+/// Click-through, look-direction cursor data and the end of drags.
+fn cursor_loop(app: AppHandle) {
+    let mut ignoring: Option<bool> = None;
+    let mut last_cursor_emit = Instant::now();
+    let mut last_cursor = (f64::NAN, f64::NAN);
+    // Window position, window scale and cursor scale. Read again after the window
+    // moved or changed scale, and every 2 s.
+    let mut geom: Option<(PhysicalPosition<i32>, f64, f64)> = None;
+    let mut tick: u64 = 0;
+    loop {
+        std::thread::sleep(Duration::from_millis(40));
+        tick += 1;
+        let Some(w) = app.get_webview_window(PET_WINDOW) else { continue };
+        let now = Instant::now();
+        let (visible, rects, look, dragging, drag_ended, moved) = {
+            let shared = core(&app);
+            let mut c = shared.lock();
+            let ended = c.moves.take_ended(now);
+            // Look directions only matter while the pet is idle.
+            let look = c.pet.as_ref().is_some_and(|p| p.version == 2) && c.pet_state.state == "idle";
+            let moved = std::mem::take(&mut c.window_moved);
+            (c.visible, c.hit_rects.clone(), look, c.moves.dragging(now), ended, moved)
+        };
+        if drag_ended {
+            let _ = app.emit("drag-end", ());
+            save_position(&app);
+        }
+        if !visible {
+            ignoring = None;
+            geom = None;
+            continue;
+        }
+        if moved || geom.is_none() || tick.is_multiple_of(50) {
+            let (Ok(pos), Ok(sf)) = (w.outer_position(), w.scale_factor()) else { continue };
+            geom = Some((pos, sf, cursor_scale(&app, sf)));
+        }
+        let Some((pos, sf, cursor_sf)) = geom else { continue };
+        let Ok(cursor) = app.cursor_position() else { continue };
+        // Window-relative logical pixels, like the hit rects.
+        let x = cursor.x / cursor_sf - pos.x as f64 / sf;
+        let y = cursor.y / cursor_sf - pos.y as f64 / sf;
+        // Never switch to click-through in the middle of a drag.
+        let inside = dragging || geometry::hit(&rects, x, y);
+        if ignoring != Some(!inside) {
+            let _ = w.set_ignore_cursor_events(!inside);
+            ignoring = Some(!inside);
+        }
+        if look && now.duration_since(last_cursor_emit) >= Duration::from_millis(100) && (x, y) != last_cursor {
+            last_cursor_emit = now;
+            last_cursor = (x, y);
+            let _ = app.emit("cursor", json!({"x": x, "y": y}));
+        }
+    }
+}
+
+/// The HTTP server talks to the app through this.
+struct HttpBackend(AppHandle);
+
+impl server::Backend for HttpBackend {
+    fn hook(&self, event: Value) {
+        let shot = core(&self.0).lock().sessions.apply_hook(&event, now_ms());
+        if let Some(shot) = shot {
+            let _ = self.0.emit("oneshot", shot.row());
+        }
+        refresh(&self.0);
+    }
+
+    fn config(&self, body: Value) {
+        let incoming = settings::parse_plugin_config(&body);
+        update_settings(&self.0, |s| {
+            settings::merge_plugin_config(s, &incoming);
+        });
+    }
+
+    fn state(&self) -> Value {
+        core(&self.0).lock().state_json()
+    }
+}
+
+#[tauri::command]
+async fn get_pet(app: AppHandle) -> Result<Value, String> {
+    let (pet, size) = {
+        let shared = core(&app);
+        let c = shared.lock();
+        (c.pet.clone(), c.settings.size)
+    };
+    let Some(pet) = pet else { return Ok(Value::Null) };
+    let atlas = pets::atlas_data_url(&pet)?;
+    Ok(json!({"pet": pet, "atlas": atlas, "size": size, "bubbleSpace": BUBBLE_SPACE}))
+}
+
+#[tauri::command]
+fn get_state(app: AppHandle) -> Value {
+    let shared = core(&app);
+    let c = shared.lock();
+    json!({"pet": c.pet_state, "reducedMotion": c.reduced_motion})
+}
+
+#[tauri::command]
+fn set_hit_rects(app: AppHandle, rects: Vec<Rect>) {
+    core(&app).lock().hit_rects = rects.into_iter().take(8).collect();
+}
+
+#[tauri::command]
+fn open_top_session(app: AppHandle) {
+    spawn_open(&app, None);
+}
+
+#[tauri::command]
+async fn show_menu(app: AppHandle, window: tauri::Window) -> Result<(), String> {
+    let model = core(&app).lock().menu_model();
+    let m = menu::build(&app, &model, texts::get()).map_err(|e| e.to_string())?;
+    window.popup_menu(&m).map_err(|e| e.to_string())
+}
+
+fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
+    #[cfg(target_os = "macos")]
+    app.set_activation_policy(tauri::ActivationPolicy::Accessory);
+
+    let handle = app.handle().clone();
+    let home = app.path().home_dir()?;
+    let settings_path = app.path().app_config_dir()?.join("settings.json");
+    let mut loaded = settings::load(&settings_path);
+    // The system is the truth for "launch at login".
+    if let Ok(enabled) = app.autolaunch().is_enabled() {
+        loaded.launch_at_login = enabled;
+    }
+    let mut pet_roots = vec![(home.join(".tamagent/pets"), "tamagent"), (home.join(".codex/pets"), "codex")];
+    if let Ok(res) = app.path().resource_dir() {
+        pet_roots.push((res.join("pets"), "bundled"));
+    }
+    let size = loaded.size;
+    app.manage(Shared(Arc::new(Mutex::new(Core {
+        sessions: Default::default(),
+        settings: loaded,
+        settings_path,
+        pet_roots,
+        pets: Vec::new(),
+        pet_errors: Vec::new(),
+        pet: None,
+        pet_state: Default::default(),
+        hidden_for_now: false,
+        claude_running: false,
+        visible: false,
+        hit_rects: Vec::new(),
+        moves: Default::default(),
+        tray_model: Default::default(),
+        reduced_motion: system_reduced_motion(),
+        window_moved: true,
+    }))));
+    rescan_pets(&handle);
+
+    let (w, h) = geometry::window_size(size);
+    let win = WebviewWindowBuilder::new(app, PET_WINDOW, WebviewUrl::App("index.html".into()))
+        .title("Tamagent")
+        .inner_size(w, h)
+        .resizable(false)
+        .decorations(false)
+        .transparent(true)
+        .shadow(false)
+        .always_on_top(true)
+        .visible_on_all_workspaces(true)
+        .skip_taskbar(true)
+        .focused(false)
+        .focusable(false)
+        .accept_first_mouse(true)
+        .visible(false)
+        .build()?;
+    let moved_app = handle.clone();
+    win.on_window_event(move |e| match e {
+        WindowEvent::Moved(p) => {
+            let dir = {
+                let shared = core(&moved_app);
+                let mut c = shared.lock();
+                c.window_moved = true;
+                c.moves.on_moved(p.x, Instant::now())
+            };
+            if let Some(dir) = dir {
+                let _ = moved_app.emit("drag-move", dir);
+            }
+        }
+        WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => core(&moved_app).lock().window_moved = true,
+        _ => {}
+    });
+    place_window(&handle);
+
+    let model = core(&handle).lock().menu_model();
+    let tray_menu = menu::build(&handle, &model, texts::get())?;
+    core(&handle).lock().tray_model = model;
+    let mut tray = TrayIconBuilder::with_id(TRAY_ID).menu(&tray_menu).show_menu_on_left_click(true).tooltip("Tamagent");
+    #[cfg(target_os = "macos")]
+    {
+        tray = tray
+            .icon(tauri::image::Image::from_bytes(include_bytes!("../icons/tray-template.png"))?)
+            .icon_as_template(true);
+    }
+    #[cfg(not(target_os = "macos"))]
+    if let Some(icon) = app.default_window_icon() {
+        tray = tray.icon(icon.clone());
+    }
+    tray.build(app)?;
+
+    let port = server::port_from_env();
+    let token_file = home.join(".tamagent").join("hook-header");
+    if let Err(e) = server::start(port, Arc::new(HttpBackend(handle.clone())), Some(&token_file)) {
+        eprintln!("tamagent: cannot listen on 127.0.0.1:{port}: {e}");
+    }
+
+    let registry = registry_dir(&home);
+    let a = handle.clone();
+    std::thread::spawn(move || registry_loop(a, registry));
+    let a = handle.clone();
+    std::thread::spawn(move || visibility_loop(a));
+    std::thread::spawn(move || cursor_loop(handle));
+    Ok(())
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            // A second launch shows the pet again. It can arrive before setup has
+            // created the shared state.
+            if let Some(shared) = app.try_state::<Shared>() {
+                shared.inner().lock().hidden_for_now = false;
+                refresh(app);
+            }
+        }))
+        .plugin(tauri_plugin_autostart::init(tauri_plugin_autostart::MacosLauncher::LaunchAgent, None))
+        .on_menu_event(|app, event| on_menu(app, event.id().as_ref()))
+        .invoke_handler(tauri::generate_handler![get_pet, get_state, set_hit_rects, open_top_session, show_menu])
+        .setup(setup)
+        .run(tauri::generate_context!())
+        .expect("error while running Tamagent");
+}
