@@ -1,0 +1,178 @@
+name: Release
+
+# Push a tag like v0.1.0 to build the app and publish a GitHub release.
+# plugin/scripts/start.sh downloads these assets by name from
+# https://github.com/lukamaga/tamagent/releases/latest/download/
+#   Tamagent-macos-universal.app.tar.gz  (macOS, Tamagent.app at the top level)
+#   Tamagent-windows-x64.exe             (Windows, the bare app)
+#   SHA256SUMS                           ("<sha256>  <file name>" per line)
+# The dmg and the NSIS setup are for people who install by hand.
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  version:
+    name: Check the tag
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Tag matches the app version
+        run: |
+          tag="${GITHUB_REF_NAME#v}"
+          conf=$(python3 -c 'import json; print(json.load(open("app/src-tauri/tauri.conf.json"))["version"])')
+          cargo=$(python3 -c 'import tomllib; print(tomllib.load(open("app/src-tauri/Cargo.toml", "rb"))["package"]["version"])')
+          echo "tag $tag, tauri.conf.json $conf, Cargo.toml $cargo"
+          if [ "$tag" != "$conf" ] || [ "$tag" != "$cargo" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match the app version in tauri.conf.json and Cargo.toml"
+            exit 1
+          fi
+
+  build:
+    name: Build (${{ matrix.name }})
+    needs: version
+    strategy:
+      matrix:
+        include:
+          - name: macOS
+            os: macos-latest
+            targets: aarch64-apple-darwin,x86_64-apple-darwin
+            artifact: tamagent-macos
+          - name: Windows
+            os: windows-latest
+            targets: x86_64-pc-windows-msvc
+            artifact: tamagent-windows
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.targets }}
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+
+      - name: npm ci
+        working-directory: app
+        run: npm ci
+
+      - name: Build (macOS)
+        if: runner.os == 'macOS'
+        working-directory: app
+        run: npx tauri build --target universal-apple-darwin --bundles app,dmg
+
+      - name: Package (macOS)
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          set -eu
+          bundle=app/src-tauri/target/universal-apple-darwin/release/bundle
+          app="$bundle/macos/Tamagent.app"
+          codesign --verify --deep --strict "$app"
+          archs=$(lipo -archs "$app/Contents/MacOS/Tamagent")
+          echo "architectures: $archs"
+          case " $archs " in
+            *" arm64 "*) ;;
+            *) echo "::error::Tamagent.app has no arm64 code"; exit 1 ;;
+          esac
+          case " $archs " in
+            *" x86_64 "*) ;;
+            *) echo "::error::Tamagent.app has no x86_64 code"; exit 1 ;;
+          esac
+          mkdir -p dist
+          # COPYFILE_DISABLE keeps macOS metadata (._ files) out of the tarball.
+          COPYFILE_DISABLE=1 tar -czf dist/Tamagent-macos-universal.app.tar.gz -C "$bundle/macos" Tamagent.app
+          set -- "$bundle"/dmg/*.dmg
+          if [ "$#" -ne 1 ] || [ ! -f "$1" ]; then
+            echo "::error::expected one dmg in $bundle/dmg, found: $*"
+            exit 1
+          fi
+          cp "$1" dist/Tamagent-macos-universal.dmg
+          ls -l dist
+
+      - name: Build (Windows)
+        if: runner.os == 'Windows'
+        working-directory: app
+        run: npx tauri build --bundles nsis
+
+      - name: Package (Windows)
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          set -eu
+          release=app/src-tauri/target/release
+          mkdir -p dist
+          cp "$release/Tamagent.exe" dist/Tamagent-windows-x64.exe
+          set -- "$release"/bundle/nsis/*-setup.exe
+          if [ "$#" -ne 1 ] || [ ! -f "$1" ]; then
+            echo "::error::expected one NSIS setup in $release/bundle/nsis, found: $*"
+            exit 1
+          fi
+          cp "$1" dist/Tamagent-windows-x64-setup.exe
+          ls -l dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}
+          path: dist/*
+          if-no-files-found: error
+
+  release:
+    name: GitHub release
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: tamagent-*
+          path: dist
+          merge-multiple: true
+
+      - name: SHA256SUMS
+        working-directory: dist
+        run: |
+          set -eu
+          files="Tamagent-macos-universal.app.tar.gz Tamagent-macos-universal.dmg Tamagent-windows-x64.exe Tamagent-windows-x64-setup.exe"
+          for f in $files; do
+            if [ ! -f "$f" ]; then
+              echo "::error::missing $f"
+              exit 1
+            fi
+          done
+          # Bare file names, one "<sha256>  <name>" line each: start.sh reads
+          # the first field as the hash and the second as the file name.
+          sha256sum $files > SHA256SUMS
+          cat SHA256SUMS
+
+      - name: Create the release
+        working-directory: dist
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" \
+            --title "Tamagent $GITHUB_REF_NAME" \
+            --generate-notes \
+            --verify-tag \
+            Tamagent-macos-universal.app.tar.gz \
+            Tamagent-macos-universal.dmg \
+            Tamagent-windows-x64.exe \
+            Tamagent-windows-x64-setup.exe \
+            SHA256SUMS

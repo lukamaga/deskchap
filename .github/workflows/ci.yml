@@ -1,0 +1,156 @@
+name: CI
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  app:
+    name: App (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    defaults:
+      run:
+        working-directory: app/src-tauri
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: app/src-tauri
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+
+      - name: npm ci
+        working-directory: app
+        run: npm ci
+
+      - name: cargo fmt
+        run: cargo fmt --check
+
+      - name: cargo clippy
+        run: cargo clippy --all-targets -- -D warnings
+
+      - name: cargo test
+        run: cargo test
+
+      # The hook scripts run under the macOS /bin/sh and BSD tools, so run
+      # their tests here too, not only on Linux.
+      - name: Plugin tests (macOS shells)
+        if: runner.os == 'macOS'
+        working-directory: .
+        run: sh tests/plugin/run.sh
+
+  plugin:
+    name: Plugin and repository checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Shell syntax
+        run: |
+          status=0
+          for f in plugin/scripts/*.sh tests/plugin/*.sh tests/plugin/fakes/*; do
+            for shell in sh bash; do
+              if ! "$shell" -n "$f"; then
+                echo "::error file=$f::$shell -n failed"
+                status=1
+              fi
+            done
+          done
+          exit "$status"
+
+      - name: Plugin tests
+        run: sh tests/plugin/run.sh
+
+      - name: JSON files
+        run: |
+          python3 - <<'EOF'
+          import json, subprocess, sys
+
+          required = [
+              "plugin/.claude-plugin/plugin.json",
+              "plugin/hooks/hooks.json",
+              ".claude-plugin/marketplace.json",
+              "pets/tama/pet.json",
+          ]
+          listed = subprocess.run(["git", "ls-files", "-z", "*.json"],
+                                  capture_output=True, text=True, check=True).stdout
+          bad = 0
+          for name in sorted(set(required) | set(filter(None, listed.split("\0")))):
+              try:
+                  with open(name, encoding="utf-8") as f:
+                      json.load(f)
+              except Exception as e:
+                  print(f"::error file={name}::{e}")
+                  bad += 1
+              else:
+                  print("ok", name)
+          sys.exit(1 if bad else 0)
+          EOF
+
+      - name: No em or en dashes
+        run: |
+          python3 - <<'EOF'
+          import subprocess, sys
+
+          names = subprocess.run(["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
+                                 capture_output=True, check=True).stdout.split(b"\0")
+          dashes = {chr(0x2014): "an em dash (U+2014)", chr(0x2013): "an en dash (U+2013)"}
+          bad = 0
+          for raw in filter(None, names):
+              name = raw.decode("utf-8", "replace")
+              try:
+                  with open(raw, "rb") as f:
+                      data = f.read()
+              except OSError:
+                  continue
+              if b"\0" in data:
+                  continue  # binary file
+              text = data.decode("utf-8", "replace")
+              for n, line in enumerate(text.splitlines(), 1):
+                  for ch, what in dashes.items():
+                      if ch in line:
+                          print(f"::error file={name},line={n}::contains {what}")
+                          bad += 1
+          print(f"{bad} problems")
+          sys.exit(1 if bad else 0)
+          EOF
+
+      # claude plugin validate works offline and without a login.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: claude plugin validate
+        env:
+          DISABLE_AUTOUPDATER: "1"
+          CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1"
+        run: |
+          npx -y @anthropic-ai/claude-code@2.1.331 plugin validate --strict ./plugin
+          npx -y @anthropic-ai/claude-code@2.1.331 plugin validate --strict .
