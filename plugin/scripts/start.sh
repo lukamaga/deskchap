@@ -207,6 +207,12 @@ download_and_install() {
   trap 'rm -rf "$lock"' EXIT
   trap 'rm -rf "$lock"; exit 0' HUP INT TERM
 
+  # Another session may have installed the app while this one was on its way
+  # to the lock. Then use that one instead of downloading again.
+  if find_app; then
+    return 0
+  fi
+
   # One attempt per hour, counted from the start of the last attempt.
   stamp="$data/last-download-attempt"
   now="$(date +%s)"
