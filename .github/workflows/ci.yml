@@ -117,6 +117,9 @@ jobs:
               "plugin/hooks/hooks.json",
               ".claude-plugin/marketplace.json",
               "pets/tama/pet.json",
+              "pets/pip/pet.json",
+              "pets/puff/pet.json",
+              "pets/byte/pet.json",
           ]
           listed = subprocess.run(["git", "ls-files", "-z", "*.json"],
                                   capture_output=True, text=True, check=True).stdout

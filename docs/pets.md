@@ -108,7 +108,7 @@ Codex's own checks for version 2 also expect the 7th cell of the `idle` row to h
 2. Put the frames into one sheet with the rows above, save it as WebP (lossless) or PNG with transparency.
 3. Write `pet.json` next to it and copy the folder to `~/.tamagent/pets/`.
 
-[`tools/make_tama.py`](../tools/make_tama.py) is a worked example: it draws Tama on a 48 x 52 grid, scales every frame 4 times with nearest neighbour, builds the version 2 sheet and checks that no frame leaves its cell.
+[`tools/make_tama.py`](../tools/make_tama.py) is a worked example (so are `make_pip.py`, `make_puff.py` and `make_byte.py`): it draws Tama on a 48 x 52 grid, scales every frame 4 times with nearest neighbour, builds the version 2 sheet and checks that no frame leaves its cell.
 
 **When a pet does not show up.** Check that the sheet size matches the version, that the extension is `.webp` or `.png`, that `spritesheetPath` is a plain relative path (no `..`, no leading `/` or `./`), and that `pet.json` is at most 64 KiB. On macOS, quit Tamagent and start it from a terminal to see why a pet was skipped:
 
@@ -121,5 +121,5 @@ Codex's own checks for version 2 also expect the 7th cell of the `idle` row to h
 
 - Use only art you made or have the rights to use and share.
 - Do not redistribute the built-in pets that come with Codex, for example in a pet collection or next to your own pet. They belong to OpenAI.
-- Tama is under CC0 1.0 ([pets/tama/LICENSE.md](../pets/tama/LICENSE.md)). You can use it as a base for your own pet, also commercially, without asking.
+- Tama, Pip, Puff and Byte are under CC0 1.0 ([pets/tama](../pets/tama/LICENSE.md), [pets/pip](../pets/pip/LICENSE.md), [pets/puff](../pets/puff/LICENSE.md), [pets/byte](../pets/byte/LICENSE.md)). You can use them as a base for your own pet, also commercially, without asking.
 - When you share a pet, add a license file to its folder.

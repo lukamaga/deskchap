@@ -16,3 +16,6 @@ __pycache__/
 .DS_Store
 Thumbs.db
 desktop.ini
+
+# Quick drafts from tools/make_*.py --row
+tools/*-draft.png

@@ -7,7 +7,7 @@ Tamagent has two parts that ship from one repository:
 | **Claude Code plugin** | `plugin/` | Installs with `claude plugin install`. Sends Claude Code hook events to the app, starts the app when a session starts, downloads it on first use, and passes the plugin settings (`/config`) to it. |
 | **Desktop app** | `app/` | A small Tauri 2 app for macOS and Windows. Draws the pet in a transparent, always-on-top window, watches Claude Code sessions, and opens the right session on click. |
 
-The repository root is also a Claude Code plugin marketplace (`.claude-plugin/marketplace.json`). The default pet lives in `pets/tama/`. It is bundled with the app and also built into the binary. The plugin script tests live in `tests/plugin/`, outside the plugin, so they are not copied into every install.
+The repository root is also a Claude Code plugin marketplace (`.claude-plugin/marketplace.json`). The pets that ship with Tamagent live in `pets/` (`tama`, the default, plus `pip`, `puff` and `byte`). They are bundled with the app and also built into the binary. The plugin script tests live in `tests/plugin/`, outside the plugin, so they are not copied into every install.
 
 This document describes the code as it is. When the code and this file disagree, fix one of them.
 
@@ -19,7 +19,7 @@ flowchart LR
     REG -- "read every second" --> APP
     CC -- "SessionStart hook (async)" --> START["plugin/scripts/start.sh"]
     START -- "download, launch, POST /config" --> APP
-    PETS["~/.tamagent/pets<br/>~/.codex/pets<br/>bundled and built-in Tama"] --> APP
+    PETS["~/.tamagent/pets<br/>~/.codex/pets<br/>bundled and built-in pets"] --> APP
     APP -- "click" --> JUMP["claude:// link, vscode:// link<br/>or terminal window"]
 ```
 
@@ -59,7 +59,7 @@ The app listens on `127.0.0.1` only (`server.rs`, built on `tiny_http`).
 
 | Method and path | Token | Body | Answer |
 |---|---|---|---|
-| `GET /health` | not needed | none | `200 {"name":"tamagent","version":"0.1.1"}` |
+| `GET /health` | not needed | none | `200 {"name":"tamagent","version":"0.1.2"}` |
 | `POST /hook` | needed | `{"hook_event_name": "Stop", "session_id": "...", "cwd": "...", "notification_type": "..."}`: the four fields `emit.sh` copies from the hook input, each only when present | `204`, empty body; `400` when the body is not JSON |
 | `POST /config` | needed | `{"pet": "tama", "size": 120, "show": "with-claude"}` | `204`; `400` when the body is not JSON |
 | `GET /state` | needed | none | `200` JSON for debugging and tests: `pet` (state, bubble, token), `petId`, `sessions`, `claudeRunning`, `visible`, `hiddenForNow`, `hitRects`, `settings` |
@@ -182,7 +182,7 @@ Pets are searched in this order, and the first folder with a given `id` wins. In
 1. `~/.tamagent/pets/<id>/`
 2. `~/.codex/pets/<id>/` (pets made with Create pet in Codex)
 3. pets bundled with the app: the repository's `pets/` folder, copied to `pets/` in the app resources (`tauri.conf.json`, `bundle.resources`). Today that is `tama`, the default pet.
-4. Tama built into the binary (`pets.rs`, `include_bytes!` of `pets/tama`). It is added only when no folder has a pet with the id `tama`, for example for the bare Windows exe that the plugin downloads, which has no `pets` folder beside it.
+4. The four shipped pets built into the binary (`pets.rs`, `include_bytes!` of `pets/tama`, `pets/pip`, `pets/puff` and `pets/byte`). Each is added only when no folder has a pet with its id, for example for the bare Windows exe that the plugin downloads, which has no `pets` folder beside it.
 
 The folders are scanned again every 15 seconds. A pet that fails to load is skipped, and the reason is printed once on stderr (`tamagent: skipping pet ...`).
 

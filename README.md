@@ -39,7 +39,7 @@ Tamagent is a desktop pet for Claude Code on macOS and Windows. It sits on top o
 
 It has two parts. A Claude Code plugin sends hook events to the app and installs the app on first use. The app, built with Tauri 2, combines those events with the session list that Claude Code keeps in `~/.claude/sessions` and draws the pet.
 
-Pets use the Codex pet format. The default pet is Tama, a pixel-art egg with a sprout, drawn for this project and released under CC0. Pets you make with Create pet in Codex show up in Tamagent without any extra step.
+Pets use the Codex pet format. Four pets ship with Tamagent, all drawn for this project and released under CC0: Tama (the default), Pip, Puff and Byte. Pets you make with Create pet in Codex show up in Tamagent without any extra step.
 
 ## Highlights
 
@@ -148,6 +148,21 @@ The menu, the bubble and the size window are in English.
 
 **With Claude** (the default) shows the pet while Claude runs: the Claude desktop app or a Claude Code session in a terminal, also one installed with npm. The pet stays while the Claude app is open, even with its window closed or minimized, and hides when Claude quits. **Always** keeps it on screen.
 
+## Pets
+
+<p align="center">
+  <img src="docs/media/pets.png" alt="The four pets that ship with Tamagent in five states: idle, needs you, working, failed and done. Tama is an egg with a sprout, Pip a coral octopus with a heart light, Puff a pufferfish that puffs up when something fails, Byte a retro computer whose screen shows what it is doing." width="100%">
+</p>
+
+| Pet | What it is |
+|---|---|
+| **Tama** (default) | A just-hatched egg with a sprout. Its lid lifts and glows while it works. |
+| **Pip** | A coral octopus with a heart light that pulses while it works. |
+| **Puff** | A pufferfish that blows bubbles while it works and puffs up with spikes when something fails. |
+| **Byte** | A tiny retro computer. Its screen shows code while it works, a question mark when it needs you and a check mark when it is done. |
+
+Choose one in the **Pet** menu, or set **Pet** in `/config` to `tama`, `pip`, `puff` or `byte`. All four are built into the app, so they work right after install on macOS and Windows. Each one comes from a script in [`tools/`](tools) (`make_tama.py`, `make_pip.py`, `make_puff.py`, `make_byte.py`), so you can change it and rebuild it.
+
 ## Your own pet
 
 - **From Codex.** Pets you make with Create pet in Codex are saved in `~/.codex/pets`. Tamagent picks them up automatically.
@@ -211,7 +226,7 @@ To report a vulnerability, see [SECURITY.md](SECURITY.md).
 
    ```sh
    curl http://127.0.0.1:47823/health
-   # {"name":"tamagent","version":"0.1.1"}
+   # {"name":"tamagent","version":"0.1.2"}
    ```
 
    No answer: start a new Claude Code session, or start Tamagent by hand.

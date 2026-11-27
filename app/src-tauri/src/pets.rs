@@ -15,11 +15,37 @@ const MAX_PET_JSON_BYTES: u64 = 64 * 1024;
 /// Enough of a PNG or WebP file for `imagesize` to read the image size.
 const SHEET_HEAD_BYTES: u64 = 4096;
 
-/// The default pet, built into the binary. Used when no folder has a `tama` pet,
-/// for example when the Windows exe runs without its resources folder.
-const BUILTIN_ID: &str = "tama";
-const BUILTIN_JSON: &str = include_str!("../../../pets/tama/pet.json");
-const BUILTIN_SHEET: &[u8] = include_bytes!("../../../pets/tama/spritesheet.webp");
+/// The pets that ship with Tamagent, built into the binary. Each is used when no
+/// folder has a pet with its id, for example when the Windows exe runs without
+/// its resources folder. Tama, the first one, is the default.
+struct Builtin {
+    id: &'static str,
+    json: &'static str,
+    sheet: &'static [u8],
+}
+
+const BUILTINS: [Builtin; 4] = [
+    Builtin {
+        id: "tama",
+        json: include_str!("../../../pets/tama/pet.json"),
+        sheet: include_bytes!("../../../pets/tama/spritesheet.webp"),
+    },
+    Builtin {
+        id: "pip",
+        json: include_str!("../../../pets/pip/pet.json"),
+        sheet: include_bytes!("../../../pets/pip/spritesheet.webp"),
+    },
+    Builtin {
+        id: "puff",
+        json: include_str!("../../../pets/puff/pet.json"),
+        sheet: include_bytes!("../../../pets/puff/spritesheet.webp"),
+    },
+    Builtin {
+        id: "byte",
+        json: include_str!("../../../pets/byte/pet.json"),
+        sheet: include_bytes!("../../../pets/byte/spritesheet.webp"),
+    },
+];
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -153,23 +179,24 @@ fn pet_info(
     })
 }
 
-/// The built-in default pet.
-pub fn builtin() -> Result<PetInfo, String> {
-    let v: Value = serde_json::from_str(BUILTIN_JSON).map_err(|e| e.to_string())?;
-    let size = imagesize::blob_size(BUILTIN_SHEET).map_err(|e| e.to_string())?;
-    let mut pet = pet_info(&v, BUILTIN_ID.into(), "bundled", PathBuf::new(), (size.width as u32, size.height as u32))?;
+fn builtin(b: &Builtin) -> Result<PetInfo, String> {
+    let v: Value = serde_json::from_str(b.json).map_err(|e| e.to_string())?;
+    let size = imagesize::blob_size(b.sheet).map_err(|e| e.to_string())?;
+    let mut pet = pet_info(&v, b.id.into(), "bundled", PathBuf::new(), (size.width as u32, size.height as u32))?;
     pet.builtin = true;
     Ok(pet)
 }
 
-/// Adds the built-in pet when no folder had a pet with its id.
+/// Adds each built-in pet that no folder had a pet with the same id for.
 pub fn add_builtin(pets: &mut Vec<PetInfo>) {
-    if pets.iter().any(|p| p.id == BUILTIN_ID) {
-        return;
-    }
-    match builtin() {
-        Ok(p) => pets.push(p),
-        Err(e) => eprintln!("tamagent: built-in pet: {e}"),
+    for b in &BUILTINS {
+        if pets.iter().any(|p| p.id == b.id) {
+            continue;
+        }
+        match builtin(b) {
+            Ok(p) => pets.push(p),
+            Err(e) => eprintln!("tamagent: built-in pet {}: {e}", b.id),
+        }
     }
 }
 
@@ -213,7 +240,7 @@ pub fn select<'a>(pets: &'a [PetInfo], configured: &str) -> Option<&'a PetInfo> 
 /// The sprite sheet as a `data:` URL for the webview.
 pub fn atlas_data_url(pet: &PetInfo) -> Result<String, String> {
     let bytes = if pet.builtin {
-        BUILTIN_SHEET.to_vec()
+        BUILTINS.iter().find(|b| b.id == pet.id).ok_or("unknown built-in pet")?.sheet.to_vec()
     } else {
         read_file(&pet.sheet, MAX_SHEET_BYTES, false).map_err(|e| format!("sprite sheet: {e}"))?
     };
@@ -327,16 +354,28 @@ mod tests {
     }
 
     #[test]
-    fn builtin_pet() {
-        let p = builtin().unwrap();
-        assert_eq!((p.id.as_str(), p.version, p.rows, p.source, p.builtin), ("tama", 2, 11, "bundled", true));
-        assert!(atlas_data_url(&p).unwrap().starts_with("data:image/webp;base64,UklGR"));
-
+    fn builtin_pets() {
         let mut pets = Vec::new();
         add_builtin(&mut pets);
-        assert_eq!(pets.len(), 1);
+        let ids: Vec<&str> = pets.iter().map(|p| p.id.as_str()).collect();
+        assert_eq!(ids, ["tama", "pip", "puff", "byte"]);
+        for p in &pets {
+            assert_eq!(
+                (p.version, p.rows, p.source, p.builtin, p.pixel_art),
+                (2, 11, "bundled", true, true),
+                "{}",
+                p.id
+            );
+            assert!(atlas_data_url(p).unwrap().starts_with("data:image/webp;base64,UklGR"), "{}", p.id);
+        }
+        assert_eq!(select(&pets, "").unwrap().id, "tama", "Tama stays the default");
+
         add_builtin(&mut pets);
-        assert_eq!(pets.len(), 1, "only when no tama was found");
+        assert_eq!(pets.len(), 4, "only pets no folder had");
+        let mut with_folder_pip = vec![PetInfo { builtin: false, ..pets[1].clone() }];
+        add_builtin(&mut with_folder_pip);
+        assert_eq!(with_folder_pip.iter().filter(|p| p.id == "pip").count(), 1);
+        assert!(!with_folder_pip[0].builtin, "a folder pet wins over the built-in one");
     }
 
     #[cfg(unix)]

@@ -1,7 +1,7 @@
 {
   "name": "tamagent",
   "displayName": "Tamagent",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "A desktop pet for Claude Code. It shows when a session is working, done, failed or waiting for you, and opens that session on click.",
   "author": {
     "name": "Lukash Magalinski",

@@ -1,0 +1,8 @@
+{
+  "id": "puff",
+  "displayName": "Puff",
+  "description": "A little pufferfish that floats by and keeps an eye on Claude Code.",
+  "spriteVersionNumber": 2,
+  "spritesheetPath": "spritesheet.webp",
+  "pixelArt": true
+}

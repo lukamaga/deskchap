@@ -1,0 +1,8 @@
+{
+  "id": "byte",
+  "displayName": "Byte",
+  "description": "A tiny retro computer whose amber screen shows how Claude Code is doing.",
+  "spriteVersionNumber": 2,
+  "spritesheetPath": "spritesheet.webp",
+  "pixelArt": true
+}
