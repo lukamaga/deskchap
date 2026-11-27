@@ -1,0 +1,85 @@
+{
+  "name": "Tama",
+  "license": "CC0-1.0",
+  "colors": [
+    {
+      "name": "outline",
+      "hex": "#4a2c27",
+      "use": "outline, crack line, mouth"
+    },
+    {
+      "name": "shell_light",
+      "hex": "#fffaf0",
+      "use": "lit side of the shell"
+    },
+    {
+      "name": "shell",
+      "hex": "#fbe9c6",
+      "use": "main shell colour"
+    },
+    {
+      "name": "shell_shade",
+      "hex": "#efcb96",
+      "use": "shaded side of the shell"
+    },
+    {
+      "name": "eye",
+      "hex": "#2a1b22",
+      "use": "eyes"
+    },
+    {
+      "name": "white",
+      "hex": "#ffffff",
+      "use": "eye and shell highlights, question mark"
+    },
+    {
+      "name": "blush",
+      "hex": "#f7a1a1",
+      "use": "cheeks, red glow around the crack"
+    },
+    {
+      "name": "foot",
+      "hex": "#f59b42",
+      "use": "feet"
+    },
+    {
+      "name": "foot_shade",
+      "hex": "#cf6d2d",
+      "use": "feet shadow"
+    },
+    {
+      "name": "leaf",
+      "hex": "#8fd365",
+      "use": "sprout leaves"
+    },
+    {
+      "name": "leaf_dark",
+      "hex": "#4b9a48",
+      "use": "sprout stem and leaf shadow"
+    },
+    {
+      "name": "red",
+      "hex": "#e5483f",
+      "use": "crack when something failed, open mouth"
+    },
+    {
+      "name": "glow",
+      "hex": "#ffd65c",
+      "use": "light inside the egg, sparks, sparkle"
+    },
+    {
+      "name": "sweat",
+      "hex": "#8fd2f6",
+      "use": "sweat drop"
+    },
+    {
+      "name": "inside",
+      "hex": "#9a5a44",
+      "use": "inside of the shell when the lid lifts"
+    }
+  ],
+  "icon_gradient": {
+    "top": "#ffc480",
+    "bottom": "#f07056"
+  }
+}

@@ -1,0 +1,8 @@
+{
+  "id": "tama",
+  "displayName": "Tama",
+  "description": "A just-hatched egg that keeps an eye on Claude Code.",
+  "spriteVersionNumber": 2,
+  "spritesheetPath": "spritesheet.webp",
+  "pixelArt": true
+}
