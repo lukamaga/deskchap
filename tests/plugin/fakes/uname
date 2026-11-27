@@ -1,0 +1,3 @@
+#!/bin/sh
+# Fake uname: prints $FAKE_UNAME, Darwin by default.
+echo "${FAKE_UNAME:-Darwin}"

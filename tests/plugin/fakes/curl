@@ -1,0 +1,29 @@
+#!/bin/sh
+# Fake curl: release downloads are copied from $FIXTURES, everything else
+# goes to the real curl ($REAL_CURL). Every call is logged.
+printf 'curl %s\n' "$*" >>"$FAKE_LOG.curl"
+url=""
+out=""
+prev=""
+unexpected=""
+for a in "$@"; do
+  [ "$prev" = "-o" ] && out=$a
+  case $a in
+    https://github.com/lukamaga/tamagent/releases/latest/download/*) url=$a ;;
+    http://127.0.0.1:* | http://127.0.0.1/*) ;;
+    http://* | https://*) unexpected=$a ;;
+  esac
+  prev=$a
+done
+if [ -n "$url" ]; then
+  f=${url##*/}
+  [ -f "$FIXTURES/$f" ] || exit 22
+  cp "$FIXTURES/$f" "$out"
+  exit 0
+fi
+# Never let a test reach the network.
+if [ -n "$unexpected" ]; then
+  printf 'unexpected URL %s\n' "$unexpected" >>"$FAKE_LOG.curl"
+  exit 7
+fi
+exec "$REAL_CURL" "$@"

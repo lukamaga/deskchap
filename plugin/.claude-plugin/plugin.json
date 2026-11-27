@@ -1,0 +1,40 @@
+{
+  "name": "tamagent",
+  "displayName": "Tamagent",
+  "version": "0.1.0",
+  "description": "A desktop pet for Claude Code. It shows when a session is working, done, failed or waiting for you, and opens that session on click.",
+  "author": {
+    "name": "Lukash Magalinski",
+    "url": "https://github.com/lukamaga"
+  },
+  "homepage": "https://github.com/lukamaga/tamagent",
+  "repository": "https://github.com/lukamaga/tamagent",
+  "license": "MIT",
+  "keywords": ["pet", "desktop-pet", "status", "notifications", "hooks", "macos", "windows"],
+  "network": {
+    "hosts": ["127.0.0.1", "github.com", "*.githubusercontent.com"]
+  },
+  "userConfig": {
+    "pet": {
+      "type": "string",
+      "title": "Pet",
+      "description": "Id of the pet to show, for example tama. Leave empty to pick one automatically.",
+      "default": ""
+    },
+    "size": {
+      "type": "number",
+      "title": "Size",
+      "description": "Pet width in pixels, from 64 to 320.",
+      "default": 120,
+      "min": 64,
+      "max": 320
+    },
+    "show": {
+      "type": "string",
+      "title": "Show",
+      "description": "with-claude: show the pet while Claude is running. always: show it all the time.",
+      "options": ["with-claude", "always"],
+      "default": "with-claude"
+    }
+  }
+}

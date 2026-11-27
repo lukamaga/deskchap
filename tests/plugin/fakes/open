@@ -1,0 +1,7 @@
+#!/bin/sh
+# Fake macOS open: logs its arguments, and CLAUDE_CONFIG_DIR to a second file
+# (start.sh must clear it before a launch).
+printf 'open %s\n' "$*" >>"$FAKE_LOG"
+printf 'CLAUDE_CONFIG_DIR=%s\n' "${CLAUDE_CONFIG_DIR-<unset>}" >>"$FAKE_LOG.env"
+[ -n "${FAKE_HEALTH_ON_LAUNCH:-}" ] && touch "$STATE/health_on"
+exit 0

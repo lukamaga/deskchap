@@ -1,0 +1,11 @@
+#!/bin/sh
+# Fake Windows cmd: logs its arguments, the Git Bash path settings and
+# CLAUDE_CONFIG_DIR (start.sh must clear it before a launch).
+{
+  printf 'cmd'
+  for a in "$@"; do printf ' [%s]' "$a"; done
+  printf ' MSYS_NO_PATHCONV=%s MSYS2_ARG_CONV_EXCL=%s CLAUDE_CONFIG_DIR=%s\n' \
+    "${MSYS_NO_PATHCONV:-}" "${MSYS2_ARG_CONV_EXCL:-}" "${CLAUDE_CONFIG_DIR-<unset>}"
+} >>"$FAKE_LOG"
+[ -n "${FAKE_HEALTH_ON_LAUNCH:-}" ] && touch "$STATE/health_on"
+exit 0

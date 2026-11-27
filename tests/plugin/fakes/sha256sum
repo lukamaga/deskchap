@@ -1,0 +1,7 @@
+#!/bin/sh
+# Fake sha256sum: logs the call, then uses the real sha256sum or shasum.
+printf 'sha256sum %s\n' "$*" >>"$FAKE_LOG.sha256sum"
+if [ -n "${REAL_SHA256SUM:-}" ]; then
+  exec "$REAL_SHA256SUM" "$@"
+fi
+exec shasum -a 256 "$@"

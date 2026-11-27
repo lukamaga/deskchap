@@ -1,0 +1,30 @@
+#!/bin/sh
+# Fake cygpath: maps C:\a\b <-> $FAKE_ROOT/c/a/b. -m gives C:/a/b.
+mode=$1
+p=$2
+case $mode in
+  -u)
+    case "$p" in
+      [A-Za-z]:*)
+        d=$(printf %s "$p" | cut -c1 | tr A-Z a-z)
+        rest=$(printf %s "$p" | cut -c3- | tr '\\' '/')
+        printf '%s/%s%s\n' "$FAKE_ROOT" "$d" "$rest"
+        ;;
+      *) printf '%s\n' "$p" ;;
+    esac
+    ;;
+  -w | -m)
+    case "$p" in
+      "$FAKE_ROOT"/?/*)
+        r=${p#"$FAKE_ROOT"/}
+        d=$(printf %s "$r" | cut -c1 | tr a-z A-Z)
+        p="$d:$(printf %s "$r" | cut -c2-)"
+        ;;
+    esac
+    if [ "$mode" = -w ]; then
+      printf '%s\n' "$p" | tr '/' '\\'
+    else
+      printf '%s\n' "$p" | tr '\\' '/'
+    fi
+    ;;
+esac
