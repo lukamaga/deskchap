@@ -2,9 +2,10 @@
 # Tamagent hook: send a hook event to the Tamagent app.
 #
 # Claude Code gives the hook its event JSON on stdin. The app reads only
-# hook_event_name, session_id, cwd and notification_type, so only those four
-# fields are posted. Prompts, tool input and the rest stay here. The app's
-# token header from ~/.tamagent/hook-header goes along.
+# hook_event_name, session_id, cwd, notification_type and the error kind of
+# StopFailure, so only those fields are posted. Prompts, tool input, error
+# details, messages and the rest stay here. The app's token header from
+# ~/.tamagent/hook-header goes along.
 #
 # Prints nothing and always exits 0. If curl is missing or the app is not
 # running, the event is dropped.
@@ -17,20 +18,25 @@ base="${base%/}"
 
 command -v curl >/dev/null 2>&1 || exit 0
 
-# The four fields as a JSON object, values copied as they are. Claude Code
-# writes top-level fields before nested ones, and a key pattern cannot occur
-# inside a JSON string (its quotes are escaped), so the leftmost match of each
-# key is the top-level field.
+# The fields as a JSON object, values copied as they are. Claude Code writes
+# top-level fields before nested ones, and a key pattern cannot occur inside a
+# JSON string (its quotes are escaped), so the leftmost match of each key is
+# the top-level field. error is sent only for StopFailure, and only as a kind
+# such as rate_limit: 1 to 40 lowercase letters or _.
 fields() {
   LC_ALL=C awk '
     { s = s " " $0 }
     END {
       out = ""
-      n = split("hook_event_name session_id cwd notification_type", keys, " ")
+      event = ""
+      n = split("hook_event_name session_id cwd notification_type error", keys, " ")
       for (i = 1; i <= n; i++) {
+        if (keys[i] == "error" && event != "\"StopFailure\"") continue
         if (match(s, "\"" keys[i] "\"[ \t\r]*:[ \t\r]*\"([^\"\\\\]|\\\\.)*\"")) {
           v = substr(s, RSTART, RLENGTH)
           sub(/^"[a-z_]*"[ \t\r]*:[ \t\r]*/, "", v)
+          if (keys[i] == "hook_event_name") event = v
+          if (keys[i] == "error" && (v !~ /^"[a-z_]+"$/ || length(v) > 42)) continue
           out = out (out == "" ? "" : ",") "\"" keys[i] "\":" v
         }
       }

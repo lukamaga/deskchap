@@ -10,6 +10,7 @@
 //! mod never sends it and submits text only from a reply with that key, so a
 //! program that holds the port while the app does not cannot add text to a session.
 
+use crate::watchdog::ModReport;
 use serde_json::{json, Value};
 use std::io::{Read, Write};
 use std::path::Path;
@@ -32,7 +33,8 @@ pub trait Backend: Send + Sync {
     fn config(&self, body: Value);
     fn state(&self) -> Value;
     /// Returns and removes the messages queued for a session, as a JSON array.
-    fn outbox(&self, session: &str) -> Value;
+    /// `report` is what the session's mod sent with the poll.
+    fn outbox(&self, session: &str, report: ModReport) -> Value;
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -103,6 +105,23 @@ fn query_param<'a>(url: &'a str, name: &str) -> Option<&'a str> {
     query.split('&').find_map(|pair| pair.strip_prefix(name)?.strip_prefix('='))
 }
 
+/// What the mod sends with a poll: `limit_reset` (epoch seconds), `activity`
+/// (epoch ms) and `tool` (`0` or `1`). Values that are not plain positive
+/// numbers of a sane length count as missing.
+pub fn mod_report(url: &str) -> ModReport {
+    let number = |name: &str, max_len: usize| {
+        query_param(url, name)
+            .filter(|v| (1..=max_len).contains(&v.len()) && v.bytes().all(|b| b.is_ascii_digit()))
+            .and_then(|v| v.parse::<i64>().ok())
+            .filter(|n| *n > 0)
+    };
+    ModReport {
+        limit_reset: number("limit_reset", 12),
+        activity: number("activity", 15),
+        tool: query_param(url, "tool") == Some("1"),
+    }
+}
+
 /// Compares in constant time for equal lengths.
 fn same_token(a: &str, b: &str) -> bool {
     a.len() == b.len() && a.bytes().zip(b.bytes()).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
@@ -136,7 +155,9 @@ pub fn route(
         ("GET", "/outbox") => {
             match (key, query_param(url, "session").filter(|id| crate::sessions::valid_hook_id(id))) {
                 (None, _) => Reply::empty(503),
-                (Some(key), Some(id)) => Reply::json(200, json!({"key": key, "messages": app.outbox(id)})),
+                (Some(key), Some(id)) => {
+                    Reply::json(200, json!({"key": key, "messages": app.outbox(id, mod_report(url))}))
+                }
                 (Some(_), None) => Reply::empty(400),
             }
         }
@@ -246,7 +267,7 @@ mod tests {
     struct Mock {
         hooks: Mutex<Vec<Value>>,
         configs: Mutex<Vec<Value>>,
-        polls: Mutex<Vec<String>>,
+        polls: Mutex<Vec<(String, ModReport)>>,
     }
     impl Backend for Mock {
         fn hook(&self, v: Value) {
@@ -258,8 +279,8 @@ mod tests {
         fn state(&self) -> Value {
             json!({"pet": {"state": "idle"}})
         }
-        fn outbox(&self, session: &str) -> Value {
-            self.polls.lock().unwrap().push(session.to_string());
+        fn outbox(&self, session: &str, report: ModReport) -> Value {
+            self.polls.lock().unwrap().push((session.to_string(), report));
             json!([])
         }
     }
@@ -269,7 +290,7 @@ mod tests {
         let m = Mock::default();
         let r = route("GET", "/health", false, true, true, Some("k"), Some(b""), &m);
         assert_eq!(r.status, 200);
-        assert_eq!(r.body.unwrap(), r#"{"name":"tamagent","version":"0.2.0"}"#);
+        assert_eq!(r.body.unwrap(), r#"{"name":"tamagent","version":"0.3.0"}"#);
         assert_eq!(route("GET", "/health", true, true, true, Some("k"), Some(b""), &m).status, 403);
         assert_eq!(route("GET", "/health", false, false, true, Some("k"), Some(b""), &m).status, 403);
         assert_eq!(route("POST", "/hook", false, true, true, Some("k"), None, &m).status, 413);
@@ -315,10 +336,35 @@ mod tests {
         assert_eq!(route("GET", &long, false, true, true, Some("k"), Some(b""), &m).status, 400);
         // No way to add messages over HTTP.
         assert_eq!(route("POST", "/outbox?session=s", false, true, true, Some("k"), Some(b"{}"), &m).status, 405);
-        assert_eq!(*m.polls.lock().unwrap(), ["abc-1_2", "s2"]);
+        let ids: Vec<String> = m.polls.lock().unwrap().iter().map(|(id, _)| id.clone()).collect();
+        assert_eq!(ids, ["abc-1_2", "s2"]);
         assert_eq!(query_param("/x?a=1&b=2", "b"), Some("2"));
         assert_eq!(query_param("/x?ab=1", "a"), None);
         assert_eq!(query_param("/x", "a"), None);
+    }
+
+    #[test]
+    fn outbox_query_parsing() {
+        let r = mod_report("/outbox?session=s&limit_reset=1700000000&activity=1700000000123&tool=1");
+        assert_eq!(r, ModReport { limit_reset: Some(1_700_000_000), activity: Some(1_700_000_000_123), tool: true });
+        assert_eq!(mod_report("/outbox?session=s"), ModReport::default(), "an older mod sends nothing");
+        assert!(!mod_report("/outbox?session=s&tool=0").tool);
+        for bad in ["-5", "0", "1e9", "12.5", "", "%31", "1+2", "abc"] {
+            let r = mod_report(&format!("/outbox?session=s&limit_reset={bad}&activity={bad}&tool={bad}"));
+            assert_eq!(r, ModReport::default(), "{bad}");
+        }
+        assert_eq!(mod_report(&format!("/outbox?limit_reset={}", "9".repeat(13))).limit_reset, None, "too long");
+        assert_eq!(mod_report(&format!("/outbox?activity={}", "9".repeat(16))).activity, None, "too long");
+        assert!(!mod_report("/outbox?tool=yes").tool);
+        // Through the router: the report reaches the backend, a bad one does not fail the poll.
+        let m = Mock::default();
+        let r = route("GET", "/outbox?session=s&activity=5&tool=1", false, true, true, Some("k"), Some(b""), &m);
+        assert_eq!(r.status, 200);
+        let r = route("GET", "/outbox?session=s&activity=bad", false, true, true, Some("k"), Some(b""), &m);
+        assert_eq!(r.status, 200);
+        let polls = m.polls.lock().unwrap();
+        assert_eq!(polls[0].1, ModReport { activity: Some(5), tool: true, ..Default::default() });
+        assert_eq!(polls[1].1, ModReport::default());
     }
 
     #[test]
@@ -388,7 +434,7 @@ mod tests {
         assert!(o.starts_with("HTTP/1.1 200") && o.ends_with(&format!(r#"{{"key":"{key}","messages":[]}}"#)), "{o}");
         let ok = raw(port, b"GET /health HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n");
         assert!(ok.starts_with("HTTP/1.1 200"), "{ok}");
-        assert!(ok.contains(r#"{"name":"tamagent","version":"0.2.0"}"#));
+        assert!(ok.contains(r#"{"name":"tamagent","version":"0.3.0"}"#));
 
         // A client that sends half a body must not block the others.
         let mut stalled = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();

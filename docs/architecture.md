@@ -7,14 +7,14 @@ Tamagent has two parts that ship from one repository:
 | **Claude Code plugin** | `plugin/` | Installs with `claude plugin install`. Sends Claude Code hook events to the app, starts the app when a session starts, downloads it on first use, and passes the plugin settings (`/config`) to it. |
 | **Desktop app** | `app/` | A small Tauri 2 app for macOS and Windows. Draws the pet in a transparent, always-on-top window, watches Claude Code sessions, and opens the right session on click. |
 
-The repository root is also a Claude Code plugin marketplace (`.claude-plugin/marketplace.json`). The pets that ship with Tamagent live in `pets/` (`tama`, the default, plus `pip`, `puff`, `byte` and `misha`). They are bundled with the app and also built into the binary. The plugin script tests live in `tests/plugin/`, outside the plugin, so they are not copied into every install.
+The repository root is also a Claude Code plugin marketplace (`.claude-plugin/marketplace.json`). The pets that ship with Tamagent live in `pets/` (`tama`, the default, plus `pip`, `puff`, `byte` and `smoky`). They are bundled with the app and also built into the binary. The plugin script tests live in `tests/plugin/`, outside the plugin, so they are not copied into every install.
 
 This document describes the code as it is. When the code and this file disagree, fix one of them.
 
 ```mermaid
 flowchart LR
     CC["Claude Code<br/>terminal, desktop app, VS Code"] -- "hook events (async)" --> EMIT["plugin/scripts/emit.sh"]
-    EMIT -- "POST /hook, 4 fields, token" --> APP["Tamagent app<br/>127.0.0.1:47823"]
+    EMIT -- "POST /hook, a few fields, token" --> APP["Tamagent app<br/>127.0.0.1:47823"]
     CC -- "writes" --> REG["~/.claude/sessions/&lt;pid&gt;.json"]
     REG -- "read every second" --> APP
     CC -- "SessionStart hook (async)" --> START["plugin/scripts/start.sh"]
@@ -61,11 +61,11 @@ The app listens on `127.0.0.1` only (`server.rs`, built on `tiny_http`).
 
 | Method and path | Token | Body | Answer |
 |---|---|---|---|
-| `GET /health` | not needed | none | `200 {"name":"tamagent","version":"0.2.0"}` |
-| `POST /hook` | needed | `{"hook_event_name": "Stop", "session_id": "...", "cwd": "...", "notification_type": "..."}`: the four fields `emit.sh` copies from the hook input, each only when present | `204`, empty body; `400` when the body is not JSON |
+| `GET /health` | not needed | none | `200 {"name":"tamagent","version":"0.3.0"}` |
+| `POST /hook` | needed | `{"hook_event_name": "StopFailure", "session_id": "...", "cwd": "...", "notification_type": "...", "error": "..."}`: the fields `emit.sh` copies from the hook input, each only when present, `error` only for `StopFailure`. Codex events carry `agent` and `status` too, see [Watchdog](#watchdog) | `204`, empty body; `400` when the body is not JSON |
 | `POST /config` | needed | `{"pet": "tama", "size": 120, "show": "with-claude"}` | `204`; `400` when the body is not JSON |
 | `GET /state` | needed | none | `200` JSON for debugging and tests: `pet` (state, bubble, token), `petId`, `sessions`, `claudeRunning`, `visible`, `hiddenForNow`, `hitRects`, `settings` |
-| `GET /outbox?session=<id>` | needed | none | `200 {"key":"...","messages":[...]}`: the outbox key and the compose messages queued for that session, removed as they are returned (see [Compose and voice](#compose-and-voice)); `400` when `session` is missing or not a valid session id; `503` when the app has no token or no outbox key |
+| `GET /outbox?session=<id>` | needed | none | `200 {"key":"...","messages":[...]}`: the outbox key and the compose messages queued for that session, removed as they are returned (see [Compose and voice](#compose-and-voice)); `400` when `session` is missing or not a valid session id; `503` when the app has no token or no outbox key. Optional `limit_reset`, `activity` and `tool` carry the mod's report (see [Watchdog](#watchdog)); a bad value counts as missing |
 
 **Token.** After the bind succeeds, the app makes a new random token (64 hex digits) and writes the line `X-Tamagent-Token: <token>` to `~/.tamagent/hook-header`, through a temporary file and a rename, with mode 0600 on macOS. On Windows the file is in the user profile folder. `/hook`, `/config`, `/state` and `/outbox` need that header. The plugin scripts send the file with `curl -H @<file>`, so the token never appears on a command line. If the file cannot be written, the app prints `tamagent: cannot write ...` on stderr and does not check the token.
 
@@ -86,7 +86,7 @@ A request with an `Origin` header, a foreign `Host` or without the right token i
 
 `/config` fields are all optional. Empty strings are ignored. `size` may be a number or a numeric string; it is rounded and clamped to 48 to 320. `show` is used only when it is `with-claude` or `always`.
 
-The app never returns a hook decision. Hooks run with `"async": true`, so Claude Code does not read their output at all. A process that takes the port first cannot approve tools or inject text into a session: it does not know the outbox key, so the mod drops its replies. It does get the four fields the hooks send and the token in the mod's polls, which is worth nothing once the app that made it is gone.
+The app never returns a hook decision. Hooks run with `"async": true`, so Claude Code does not read their output at all. A process that takes the port first cannot approve tools or inject text into a session: it does not know the outbox key, so the mod drops its replies. It does get the few fields the hooks send, the mod's activity report and the token in the mod's polls, which is worth nothing once the app that made it is gone.
 
 ## Sessions
 
@@ -101,7 +101,7 @@ The app builds its session table (`sessions.rs`) from two sources.
    - A session that was in the registry is dropped after 2 reads in a row without it (file gone or process exited). A file that Claude Code is rewriting can be missing for one read, and that read must not drop the session or its `done` or `failed` mark.
    - The format is internal to Claude Code, so every field is optional and parsing never fails hard.
 2. **Hook events** posted to `/hook`. They add what the registry does not have: a finished turn, a failure, a new prompt.
-   - `emit.sh` posts only `hook_event_name`, `session_id`, `cwd` and `notification_type`, and the app reads only those. Prompts, tool input and the rest of the hook input never reach the app.
+   - `emit.sh` posts only `hook_event_name`, `session_id`, `cwd`, `notification_type` and, for `StopFailure`, `error`. The app reads only those, plus `agent` and `status` from Codex events (see [Watchdog](#watchdog)). An `error` that is not 1 to 40 lowercase letters or `_` is dropped. Prompts, tool input and the rest of the hook input never reach the app.
    - `session_id` must be 1 to 128 ASCII letters, digits, `-` or `_`; other events are dropped.
    - A `cwd` longer than 4096 bytes is ignored; the event still counts.
    - Events for ignored sessions are dropped.
@@ -124,7 +124,8 @@ Rules:
 - A registry `busy` clears `done` and `failed` only when its `statusUpdatedAt` is newer than the mark, so a stale read right after `Stop` does not wipe a fresh `done`. Without `statusUpdatedAt`, a change to `busy` clears them.
 - A session known only from hooks (never seen in the registry) is dropped 2 hours after its last hook event, in case `SessionEnd` was lost.
 - At most 32 sessions are known only from hooks. Before a new one is added, the one with the oldest last hook event is dropped.
-- A session's label is the registry `name`, else the folder name of `cwd`, else `Claude`.
+- A session's label is the registry `name`, else the folder name of `cwd`, else `Claude`. A Codex session's label is the folder name with ` (Codex)` after it, else `Codex`.
+- An event with `"agent":"codex"` only touches Codex sessions, and an event without it only Claude sessions.
 
 ## Pet state
 
@@ -132,14 +133,15 @@ The pet shows one state for all sessions together, in this priority order:
 
 | Priority | Condition | Animation row | Bubble |
 |---|---|---|---|
-| 1 | any session `waiting` | `waiting` (loops) | "Needs you" |
-| 2 | any session `busy` | `running` (loops) | none |
-| 3 | any unseen `failed` | `failed` (3 loops, then `idle`) | "Failed" |
-| 4 | any unseen `done` | `review` (3 loops, then `idle`) | "Done" |
-| 5 | otherwise | `idle` | none |
+| 1 | any session `waiting` | `waiting` (loops) | "Needs you", or "Still waiting" after the reminder |
+| 2 | any session stuck (see [Watchdog](#watchdog)) | state `stuck`, drawn with the `waiting` row (loops) | "Stuck?" |
+| 3 | any session `busy` | `running` (loops) | none |
+| 4 | any unseen `failed` | `failed` (3 loops, then `idle`) | the reason: "Failed", "Server error", "Limit" and others |
+| 5 | any unseen `done` | `review` (3 loops, then `idle`) | "Done" |
+| 6 | otherwise | `idle` | none |
 
 - The bubble shows the status text, a middle dot and the label of the top-ranked session in that state, for example `Done · claude-pet`.
-- When more than one session needs attention (waiting, unseen failed or unseen done), it adds `+N`, where N is the number of the others: `Needs you · api +2`.
+- When more than one session needs attention (waiting, stuck, unseen failed or unseen done), it adds `+N`, where N is the number of the others: `Needs you · api +2`.
 - The bubble stays after the 3 loops of `failed` and `review`, until the mark is cleared.
 - A new `failed` or `done` mark changes the state's `token`, so the 3 loops play again.
 - All texts are in English, in `texts.rs`.
@@ -189,7 +191,7 @@ Pets are searched in this order, and the first folder with a given `id` wins. In
 1. `~/.tamagent/pets/<id>/`
 2. `~/.codex/pets/<id>/` (pets made with Create pet in Codex)
 3. pets bundled with the app: the repository's `pets/` folder, copied to `pets/` in the app resources (`tauri.conf.json`, `bundle.resources`). Today that is `tama`, the default pet.
-4. The five shipped pets built into the binary (`pets.rs`, `include_bytes!` of `pets/tama`, `pets/pip`, `pets/puff`, `pets/byte` and `pets/misha`). Each is added only when no folder has a pet with its id, for example for the bare Windows exe that the plugin downloads, which has no `pets` folder beside it.
+4. The five shipped pets built into the binary (`pets.rs`, `include_bytes!` of `pets/tama`, `pets/pip`, `pets/puff`, `pets/byte` and `pets/smoky`). Each is added only when no folder has a pet with its id, for example for the bare Windows exe that the plugin downloads, which has no `pets` folder beside it.
 
 The folders are scanned again every 15 seconds. A pet that fails to load is skipped, and the reason is printed once on stderr (`tamagent: skipping pet ...`).
 
@@ -227,11 +229,12 @@ What the app does in the background. With the pet visible and idle and the curso
 
 ## Click: open the right session
 
-1. Rank sessions: `waiting` first (the one waiting longest first), then unseen `failed` (newest first), then unseen `done` (newest first), then `busy`, then `idle`, each with the latest `updatedAt` first.
-2. Open the top one (`focus.rs`):
+1. Rank sessions: `waiting` first (the one waiting longest first), then stuck (the same way), then unseen `failed` (newest first), then unseen `done` (newest first), then `busy`, then `idle`, each with the latest `updatedAt` first.
+2. Open the top one (`focus.rs`). When it is an unseen server error (see [Watchdog](#watchdog)) and its mod is alive, the pet click and **Open session** send it the continue prompt instead, and the bubble shows `Sent · <label>` for 3 seconds.
 
 | Host | Detected by | How it is opened |
 |---|---|---|
+| Codex | `agent` `codex` | macOS: `open "codex://threads/<session_id>"`. Windows: the same link, only when a `codex:` handler is registered. |
 | Claude desktop app | `entrypoint` that starts with `claude-desktop`, or `local-agent`, and a `hostSessionId` | macOS: `open -b com.anthropic.claudefordesktop`, then `open "claude://code/continue?session=<hostSessionId>"`. Windows: open the same `claude://` link. |
 | VS Code extension | `entrypoint` `claude-vscode` | `vscode://anthropic.claude-code/open?session=<sessionId>` |
 | Terminal | `entrypoint` `cli`, or any other entrypoint with a `pid` | Walk `pid` and its parents, at most 32 steps, as described below. macOS: `open -a` the app bundle found. Windows: restore and bring to the front the window found. |
@@ -244,7 +247,7 @@ The terminal walk:
 
 3. Mark that session as seen.
 
-Ids go into URLs only when they are 1 to 200 ASCII letters, digits, `-` or `_`. A desktop session without a valid `hostSessionId` opens the Claude app; a VS Code session without a valid id and a session without a `pid` do nothing.
+Ids go into URLs only when they are 1 to 200 ASCII letters, digits, `-` or `_`. A desktop session without a valid `hostSessionId` opens the Claude app; a VS Code or Codex session without a valid id and a session without a `pid` do nothing.
 
 `claude://code/continue` is the link the desktop app uses in its own Dock menu. It is not documented, so it may change. The terminal walk follows the idea of kill4n/codepets (MIT); see [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md).
 
@@ -275,11 +278,45 @@ An error shows as one small line under the field. The window closes after a send
 2. **Fallback**, when the target is no longer in the session table or no mod polled for it in the last 3 seconds (an older Claude Code, a terminal CLI before 2.1.287): the app copies the text to the clipboard, opens the session the way a click does, and shows the bubble `Copied · paste in <label>`.
 3. **New session**: on macOS and Windows with the Claude desktop app, `claude://code/new?q=<text>` opens a new Code session with the text filled in (you press Enter there). Without the desktop app (on macOS `open -b com.anthropic.claudefordesktop` fails, on Windows no `claude:` handler), when the link would be longer than 16000 characters, or when the text is longer than 14336 UTF-16 code units (the Claude app keeps only that many of `q`), it falls back to the clipboard and the bubble `Copied`.
 
-The text is trimmed; an empty text or one longer than 20000 characters is refused and the window shows why. Queued messages expire after 2 minutes. Nothing else can add to the outbox: only the compose window does, through a Tauri command, so the HTTP server has no way to put text into a session. `GET /outbox` needs the token like `/state`, and answers `{"key":"...","messages":[]}` for an unknown session.
+The text is trimmed; an empty text or one longer than 20000 characters is refused and the window shows why. Queued messages expire after 2 minutes. Nothing else can add to the outbox: only the compose window, through a Tauri command, and the watchdog's continue prompt (see [Watchdog](#watchdog)) do, inside the app, so the HTTP server has no way to put text into a session. `GET /outbox` needs the token like `/state`, and answers `{"key":"...","messages":[]}` for an unknown session.
 
 After a send the bubble shows `Sent · <label>` for 3 seconds; the `Copied` bubbles also stay 3 seconds. All texts are in `texts.rs`.
 
 Tauri commands: `open_compose(dictate, place)`, `compose_fit(height)`, `compose_targets` (the sessions ranked like a click, each with `id`, `label`, `status` and `kind`: `waiting`, `failed`, `done`, `busy` or `idle`, then `{"id":"new","kind":"new"}`), `compose_send(target, text)` and `start_dictation`.
+
+## Watchdog
+
+The watchdog tells you when a session needs a hand, and can help with server errors. Everything except the error reasons is in the **Watchdog** submenu and stored in `settings.json`.
+
+**Error reasons.** `emit.sh` also forwards the `error` field of `StopFailure` (only that value, 1 to 40 lowercase letters or `_`; never `error_details` or the message). A failed session shows a reason instead of a plain "Failed":
+
+| `error` | Bubble | Click |
+|---|---|---|
+| `rate_limit` | `Limit · <label>`, or `Limit, resets 15:00 · <label>` when the reset time is known and still ahead (local time, with the weekday, `resets Tue 15:00`, when it is more than 20 hours ahead) | opens the session |
+| `overloaded`, `server_error` | `Server error · <label>` | queues "Continue where you stopped." into that session when its mod is alive, else opens it |
+| `authentication_failed`, `oauth_org_not_allowed`, `account_on_hold`, `verification_required`, `cloud_credential_error` | `Log in again · <label>` | opens the session |
+| `billing_error` | `Billing · <label>` | opens the session |
+| anything else | `Failed · <label>` | opens the session |
+
+The reset time comes from the mod: with every `/outbox` poll it sends `limit_reset=<epoch seconds>`, the latest `resetsAt` of the rate limits in `$.session.usage()` that are at 100 percent, which is when work can go on. It leaves it out when none is at 100 percent or one of them has no `resetsAt`. Claude Code already continues by itself when a usage limit resets (`autoContinueAtUsageLimit`), so the watchdog never retries a `rate_limit`.
+
+**Auto-continue after server errors** (off by default). After a `StopFailure` with `overloaded` or `server_error`, the app waits 30 seconds; if the session is still idle and its mod is alive, it queues "Continue where you stopped." through the outbox. At most 2 in a row per session; the count resets when you send a prompt yourself. A `UserPromptSubmit` that arrives within 60 seconds of an automatic prompt counts as the automatic one. Opening the session from the pet, or the Server error click, cancels the planned prompt. Queuing the automatic prompt clears the failed mark, like the click does, so a click before the prompt arrives does not send a second one. Claude Code already retries each request up to 10 times before `StopFailure`, so this only helps with longer outages.
+
+**Fallback model.** Not part of Tamagent: Claude Code switches models by itself when a model is overloaded or unavailable with the `fallbackModel` setting. The README shows how to turn it on. Tamagent never switches models after a refusal.
+
+**Stuck alert** (Off, 3, 5 or 10 minutes; default 5). The session files do not change while a session works, so the mod reports activity: it keeps the time of the last `turn.start`, `turn.step`, `tool.call` or `session.append` event and whether a tool call is running, and sends `activity=<epoch ms>&tool=<0|1>` with every poll. A session counts as stuck when it is `busy`, its mod is alive, no tool call is running, and it has been quiet for longer than the limit: since the last activity, or since the session became `busy` when that is later, so an idle pause before a turn does not count. It then shows `Stuck? · <label>` with the `waiting` animation; a click opens it. Without the mod (older Claude Code) there is no stuck alert.
+
+**Waiting reminder** (on by default). When a session has been `waiting` for 10 minutes (registry `status` and `statusUpdatedAt`, or the hook event for a session known only from hooks), the pet waves once and the bubble says `Still waiting · <label>` for the rest of that wait. Once per wait.
+
+**Watch Codex sessions** (off by default, macOS only). Turning it on asks first, because it changes Codex's own configuration:
+
+1. The app writes `~/.tamagent/codex-hook.sh`. It reads the hook input on stdin and posts only `hook_event_name`, `session_id`, `cwd`, `status` and `"agent":"codex"` to `/hook` with the token, always exits 0, and never forwards prompts, tool input or messages.
+2. It adds one hook group per event to `~/.codex/hooks.json` (created when missing; `CODEX_HOME` is not read, because an app started from Finder or at login does not get the shell's variables), after any groups already there, so their trust keys stay the same: `SessionStart`, `UserPromptSubmit`, `PreToolUse`, `PermissionRequest`, `PostToolUse`, `PostModelRequest`, `Stop`, `Interrupt` and `SessionEnd`, each `{"type":"command","command":"<home>/.tamagent/codex-hook.sh","async":true,"timeout":5}` (`timeout` 1 for `Interrupt` and `SessionEnd`). Before each change, the file as it is, when there is one, is copied to `hooks.json.tamagent-backup`, replacing an older copy. Its groups are recognised by the command path.
+3. Codex runs new hooks only after you trust them: the app says so, in the CLI with `/hooks`, in the app under Settings > Hooks. Tamagent never writes `trusted_hash` and never edits `config.toml`.
+
+The question and any error are native dialogs (`dialog.rs`, with `rfd`), shown off the main thread. After a change that needs trust, a second dialog names the hooks file, the backup made by this change and how to trust the hooks. On Windows the menu item is hidden. The hooks file is the truth for this setting: on start the app sets it to whether Tamagent's groups are in it.
+
+Turning it off removes exactly those groups and forgets the Codex sessions. Codex events are taken whenever they arrive. Codex sessions show next to Claude sessions with ` (Codex)` after the folder name. `UserPromptSubmit`, `PreToolUse`, `PostToolUse` and `PostModelRequest` mean working, `PermissionRequest` waiting, `Stop` done, `PostModelRequest` with `status` `failed` failed, `Interrupt` idle, `SessionEnd` gone. A click opens `codex://threads/<session_id>`.
 
 ## Menu
 
@@ -292,17 +329,18 @@ Right-click on the pet and the tray (menu bar) icon show the same native menu (`
 | Pet | Submenu: every pet found, check mark on the current one |
 | Size | Submenu: Tiny 64, Small 96, Medium 120, Large 176, Huge 240, then **Custom size...**, which carries the check mark and the value when the size is not a preset |
 | Show | Submenu: With Claude, Always |
+| Watchdog | Submenu: **Stuck alert** (Off, 3 min, 5 min, 10 min), then the checkboxes **Auto-continue after server errors**, **Remind when waiting** and **Watch Codex sessions** (not on Windows). See [Watchdog](#watchdog) |
 | Launch at login | Checkbox |
 | Hide for now | Hides the pet; while hidden the item reads "Show pet". A second launch of the app, or on macOS a reopen (opening it again from Spotlight, Finder or Launchpad), also shows it again |
 | Quit Tamagent | Quits |
 
-Status words in the Sessions submenu: Needs you, Failed, Done, Working, Idle. Empty submenus show a disabled "No sessions" or "No pets found".
+Status words in the Sessions submenu: Needs you, Stuck?, the failure reason (Failed, Server error, Limit, Log in again, Billing), Done, Working, Idle. Empty submenus show a disabled "No sessions" or "No pets found".
 
 **Custom size.** "Custom size..." opens a small window, `size.html` (label `size`, 440 x 96, always on top). It has a slider from 48 to 320 and Reset (120). Moving the slider calls the `set_size` command, one request at a time with the newest value, so the pet resizes while you drag. A size change emits `size-changed` with the new width; the pet window rescales without loading the sprite sheet again. The window is built off the main thread, because creating a window inside a menu handler can deadlock on Windows. Escape closes it. Its capability (`capabilities/size.json`) allows only event listening and closing itself.
 
 ## Settings
 
-`settings.json` in the app config folder (`settings.rs`): `pet` (empty means automatic), `size`, `show`, `position`, `launchAtLogin`, `lastPluginConfig`. It is written through a temporary file. Values a hand edit could break are repaired on load. For `launchAtLogin` the system is the truth: the app asks the autostart plugin (a LaunchAgent on macOS, the Run registry key on Windows) on start.
+`settings.json` in the app config folder (`settings.rs`): `pet` (empty means automatic), `size`, `show`, `position`, `launchAtLogin`, `lastPluginConfig`, `watchdog` (`stuckMinutes` 0, 3, 5 or 10, default 5; `autoContinue`, default false; `remindWaiting`, default true; `watchCodex`, default false). It is written through a temporary file. Values a hand edit could break are repaired on load. For `launchAtLogin` the system is the truth: the app asks the autostart plugin (a LaunchAgent on macOS, the Run registry key on Windows) on start. For `watchCodex` it is Codex's hooks file.
 
 The plugin settings arrive with `POST /config` on every session start. The app applies a field only when it differs from `lastPluginConfig`, then stores the new `lastPluginConfig`. A change made in `/config` wins once, and a later change from the menu stays until `/config` changes again.
 
@@ -320,10 +358,11 @@ The plugin settings arrive with `POST /config` on every session start. The app a
   - on `session.start`, after the default handler, it starts one poll timer per process (a new start replaces it), unless `CLAUDE_CODE_ENTRYPOINT` starts with `sdk`. Any failure there is caught, so the module never makes a session start fail;
   - every 1000 ms it asks `GET /outbox?session=<id>` with the header from the token file, one poll at a time (a poll still open after 10 ticks no longer holds up the next). The session id is read at each poll, so `/clear` is followed;
   - it reads the token file and the outbox key file once, and again after a `401` or a reply whose `key` is not the file's; that reply is dropped;
-  - it submits each text with `$.prompt.submit({ text, asUser: true })`, one after another; errors are ignored.
+  - it submits each text with `$.prompt.submit({ text, asUser: true })`, one after another; errors are ignored;
+  - its `turn.start`, `turn.step` (and each chunk of the step), `tool.call` and `session.append` hooks only count events and pass them on unchanged. Each poll turns a changed count into the time of the poll and adds `activity=<epoch ms>`, `tool=<0|1>` (a tool call is running) and, when known and still ahead, `limit_reset=<epoch seconds>` from `$.session.usage()`, read at most every 30 seconds (see [Watchdog](#watchdog)).
 - `scripts/emit.sh`:
   - exits at once when `CLAUDE_CODE_ENTRYPOINT` starts with `sdk` (`claude -p`, the Agent SDK) or when `curl` is missing;
-  - copies `hook_event_name`, `session_id`, `cwd` and `notification_type` from stdin into a new JSON object with a POSIX `awk` step, values as they are, and drops the rest;
+  - copies `hook_event_name`, `session_id`, `cwd`, `notification_type` and, for `StopFailure` only, `error` when it is 1 to 40 lowercase letters or `_`, from stdin into a new JSON object with a POSIX `awk` step, values as they are, and drops the rest;
   - posts it to `/hook` with `curl -q -s --noproxy '*' --max-time 2`, plus `-H @<header file>` when the token file exists. On Windows the file is `%USERPROFILE%\.tamagent\hook-header`, passed through `cygpath -m`;
   - prints nothing and always exits 0.
   - A `claude -p` started inside a session inherits that session's entrypoint, so its events still reach the pet.

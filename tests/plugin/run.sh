@@ -1,7 +1,8 @@
 #!/bin/sh
 # Tests for the plugin hooks: plugin/hooks/hooks.json, plugin/scripts/emit.sh
-# and plugin/scripts/start.sh. They live outside plugin/ so they are not
-# copied into every plugin install.
+# and plugin/scripts/start.sh, and for the Codex hook the app writes,
+# app/src-tauri/resources/codex-hook.sh. They live outside plugin/ so they are
+# not copied into every plugin install.
 #
 # Usage, from anywhere:  sh tests/plugin/run.sh
 #
@@ -91,7 +92,8 @@ URL="http://127.0.0.1:$port"
 DEAD="http://127.0.0.1:$dead_port"
 HANG="http://127.0.0.1:$hang_port"
 PLUGIN=$plugin
-export URL DEAD HANG PLUGIN
+CODEX_HOOK=$(cd "$here/../../app/src-tauri/resources" && pwd)/codex-hook.sh
+export URL DEAD HANG PLUGIN CODEX_HOOK
 echo "stub app on $URL, refused port $dead_port, hanging port $hang_port"
 
 failed=0

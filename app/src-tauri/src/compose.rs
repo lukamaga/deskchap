@@ -224,7 +224,8 @@ pub fn compose_fit(window: WebviewWindow, height: f64) {
 /// session. `kind` picks the colour of the status dot.
 #[tauri::command]
 pub fn compose_targets(app: AppHandle) -> Value {
-    const KINDS: [&str; 5] = ["waiting", "failed", "done", "busy", "idle"];
+    // A stuck session gets the colour of one that needs you.
+    const KINDS: [&str; 6] = ["waiting", "waiting", "failed", "done", "busy", "idle"];
     let t = texts::get();
     let shared = core(&app);
     let c = shared.lock();
@@ -233,7 +234,7 @@ pub fn compose_targets(app: AppHandle) -> Value {
         .ranked()
         .iter()
         .map(|s| {
-            let kind = KINDS[usize::from(s.category()).min(4)];
+            let kind = KINDS[usize::from(s.category()).min(5)];
             json!({"id": s.session_id, "label": s.label(), "status": s.status_word(t), "kind": kind})
         })
         .collect();
@@ -300,7 +301,7 @@ fn copy(text: &str) -> Result<(), String> {
 }
 
 /// Shows `text` in the bubble for `NOTE_MS`, then the usual bubble again.
-fn show_note(app: &AppHandle, text: String) {
+pub(crate) fn show_note(app: &AppHandle, text: String) {
     core(app).lock().note = Some((text, now_ms() + NOTE_MS));
     refresh(app);
     let app = app.clone();

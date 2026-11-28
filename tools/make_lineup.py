@@ -16,7 +16,7 @@ PETS = [
     ("pip", "Pip", "coral octopus"),
     ("puff", "Puff", "pufferfish"),
     ("byte", "Byte", "retro computer"),
-    ("misha", "Misha", "Russian Blue cat"),
+    ("smoky", "Smoky", "Russian Blue cat"),
 ]
 # (label, row, column) of one cell per state
 STATES = [("idle", 0, 0), ("needs you", 6, 2), ("working", 7, 3), ("failed", 5, 3), ("done", 8, 5)]

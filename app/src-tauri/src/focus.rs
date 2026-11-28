@@ -4,7 +4,7 @@
 //! (`src-tauri/src/focus.rs`, MIT): find the outermost `.app` bundle of an ancestor
 //! process and activate it with `open`, which needs no Automation permission.
 
-use crate::sessions::Session;
+use crate::sessions::{Agent, Session};
 #[cfg(any(target_os = "macos", windows))]
 use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
 
@@ -24,6 +24,8 @@ pub enum Route {
     VsCode(String),
     /// Terminal session: bring the window of an ancestor of this pid to the front.
     Terminal(u32),
+    /// Codex session: `codex://threads/<sessionId>`.
+    Codex(String),
     /// No session, or nothing better to do: open the Claude desktop app.
     ClaudeApp,
     /// A session we cannot open.
@@ -42,6 +44,9 @@ fn desktop_hosted(entrypoint: &str) -> bool {
 
 pub fn route(session: Option<&Session>) -> Route {
     let Some(s) = session else { return Route::ClaudeApp };
+    if s.agent == Agent::Codex {
+        return if safe_id(&s.session_id) { Route::Codex(s.session_id.clone()) } else { Route::Nothing };
+    }
     match s.entrypoint.as_deref() {
         Some(e) if desktop_hosted(e) => match s.host_session_id.as_deref().filter(|h| safe_id(h)) {
             Some(h) => Route::Desktop(h.to_string()),
@@ -63,6 +68,10 @@ pub fn desktop_url(host_session_id: &str) -> String {
 
 pub fn vscode_url(session_id: &str) -> String {
     format!("vscode://anthropic.claude-code/open?session={session_id}")
+}
+
+pub fn codex_url(session_id: &str) -> String {
+    format!("codex://threads/{session_id}")
 }
 
 /// Percent-encodes everything except the unreserved characters of RFC 3986.
@@ -166,6 +175,7 @@ pub fn open(route: &Route) -> Result<(), String> {
         }
         Route::VsCode(id) => open_url(&vscode_url(id)),
         Route::Terminal(pid) => focus_terminal(*pid),
+        Route::Codex(id) => open_codex(id),
         Route::ClaudeApp => open_claude_app(),
         Route::Nothing => Ok(()),
     }
@@ -185,6 +195,22 @@ fn run(cmd: &str, args: &[&str]) -> Result<(), String> {
         Ok(())
     } else {
         Err(format!("{cmd} {args:?} failed"))
+    }
+}
+
+fn open_codex(id: &str) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    {
+        run("open", &[&codex_url(id)])
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        // Without a handler Windows asks which app should open the link.
+        #[cfg(windows)]
+        if !win::has_url_handler("codex") {
+            return Err("the Codex app is not installed".into());
+        }
+        open_url(&codex_url(id))
     }
 }
 
@@ -404,12 +430,18 @@ mod tests {
         let mut bad = session(Some("claude-vscode"), None, None);
         bad.session_id = "x/../y".into();
         assert_eq!(route(Some(&bad)), Route::Nothing);
+        let mut c = session(None, None, Some(42));
+        c.agent = Agent::Codex;
+        assert_eq!(route(Some(&c)), Route::Codex("0b7e-sess_1".into()));
+        c.session_id = "a?b".into();
+        assert_eq!(route(Some(&c)), Route::Nothing);
     }
 
     #[test]
     fn urls() {
         assert_eq!(desktop_url("local_1"), "claude://code/continue?session=local_1");
         assert_eq!(vscode_url("abc"), "vscode://anthropic.claude-code/open?session=abc");
+        assert_eq!(codex_url("019a-b"), "codex://threads/019a-b");
         assert!(safe_id("local_c5964453-e666"));
         assert!(!safe_id(""));
         assert!(!safe_id("a b"));

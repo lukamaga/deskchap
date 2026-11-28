@@ -71,24 +71,29 @@ def main():
     config_dir = Path(tempfile.mkdtemp(prefix="tamagent-smoke-"))
     sessions = config_dir / "sessions"
     sessions.mkdir()
-    now = int(time.time() * 1000)
-    # A live interactive session owned by this process.
-    (sessions / f"{os.getpid()}.json").write_text(
-        json.dumps(
-            {
-                "pid": os.getpid(),
-                "sessionId": "smoke-registry",
-                "cwd": str(config_dir / "my-app"),
-                "kind": "interactive",
-                "entrypoint": "cli",
-                "name": "smoke session",
-                "status": "busy",
-                "startedAt": now - 1000,
-                "updatedAt": now,
-                "statusUpdatedAt": now,
-            }
+    started = int(time.time() * 1000)
+
+    def write_registry(status):
+        """A live interactive session owned by this process."""
+        now = int(time.time() * 1000)
+        (sessions / f"{os.getpid()}.json").write_text(
+            json.dumps(
+                {
+                    "pid": os.getpid(),
+                    "sessionId": "smoke-registry",
+                    "cwd": str(config_dir / "my-app"),
+                    "kind": "interactive",
+                    "entrypoint": "cli",
+                    "name": "smoke session",
+                    "status": status,
+                    "startedAt": started - 1000,
+                    "updatedAt": now,
+                    "statusUpdatedAt": now,
+                }
+            )
         )
-    )
+
+    write_registry("busy")
 
     env = dict(os.environ, TAMAGENT_PORT=str(port), CLAUDE_CONFIG_DIR=str(config_dir))
     home = Path.home()
@@ -158,6 +163,30 @@ def main():
         assert request(base, "POST", "/config", {"size": 100}, auth)[0] == 204
         wait_for("size 100 from /config", lambda: state()["settings"]["size"] == 100)
         print("ok   /config sets the size")
+
+        code, body = request(base, "GET", "/outbox?session=smoke-hook&activity=123&tool=1&limit_reset=x", headers=auth)
+        assert code == 200 and body["messages"] == [], (code, body)
+        print("ok   /outbox takes the mod's activity report and ignores a bad value")
+
+        # The watchdog: a server error names its reason once nothing is busy.
+        write_registry("idle")
+        wait_for("the registry session idle", lambda: state()["pet"]["state"] != "running")
+        hook("StopFailure", {"error": "server_error"})
+        s = wait_for("the Server error bubble", lambda: (lambda d: d if d["pet"]["state"] == "failed" else None)(state()))
+        assert s["pet"]["bubble"] == "Server error \u00b7 api", s["pet"]
+        failed = next(x for x in s["sessions"] if x["sessionId"] == "smoke-hook")
+        assert failed["error"] == "server_error" and failed["agent"] == "claude", failed
+        print(f"ok   StopFailure with server_error shows: {s['pet']['bubble']}")
+
+        # A Codex session, known only from its hooks.
+        codex = {"session_id": "smoke-codex", "cwd": str(config_dir / "web"), "agent": "codex"}
+        assert request(base, "POST", "/hook", {"hook_event_name": "SessionStart", **codex}, auth)[0] == 204
+        assert request(base, "POST", "/hook", {"hook_event_name": "PermissionRequest", **codex}, auth)[0] == 204
+        s = wait_for("the Codex session", lambda: (lambda d: d if d["pet"]["state"] == "waiting" else None)(state()))
+        found = next(x for x in s["sessions"] if x["sessionId"] == "smoke-codex")
+        assert found["agent"] == "codex" and found["label"] == "web (Codex)" and not found["inRegistry"], found
+        assert s["pet"]["bubble"] == "Needs you \u00b7 web (Codex) +1", s["pet"]
+        print(f"ok   Codex events add a Codex session: {s['pet']['bubble']}")
         ok = True
     finally:
         app.terminate()

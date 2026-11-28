@@ -34,6 +34,34 @@ pub struct Texts {
     pub new_session: &'static str,
     pub message_empty: &'static str,
     pub message_too_long: &'static str,
+    /// Failed bubbles by the `StopFailure` error: "Limit, resets 15:00 · label".
+    pub limit: &'static str,
+    pub resets: &'static str,
+    pub server_error: &'static str,
+    pub log_in_again: &'static str,
+    pub billing: &'static str,
+    pub stuck: &'static str,
+    pub still_waiting: &'static str,
+    /// After the folder name of a Codex session.
+    pub codex_suffix: &'static str,
+    /// The prompt the watchdog sends after a server error.
+    pub continue_prompt: &'static str,
+    pub menu_watchdog: &'static str,
+    pub menu_stuck_alert: &'static str,
+    pub stuck_off: &'static str,
+    pub minutes: &'static str,
+    pub menu_auto_continue: &'static str,
+    pub menu_remind_waiting: &'static str,
+    pub menu_watch_codex: &'static str,
+    pub codex_title: &'static str,
+    pub codex_confirm: &'static str,
+    pub codex_turn_on: &'static str,
+    pub cancel: &'static str,
+    /// After the hooks were added: where, and how to trust them.
+    pub codex_added: &'static str,
+    pub codex_trust: &'static str,
+    pub codex_backup: &'static str,
+    pub codex_failed: &'static str,
 }
 
 pub const EN: Texts = Texts {
@@ -67,6 +95,34 @@ pub const EN: Texts = Texts {
     new_session: "New session",
     message_empty: "Write a message first",
     message_too_long: "Too long: 20000 characters at most",
+    limit: "Limit",
+    resets: "resets",
+    server_error: "Server error",
+    log_in_again: "Log in again",
+    billing: "Billing",
+    stuck: "Stuck?",
+    still_waiting: "Still waiting",
+    codex_suffix: " (Codex)",
+    continue_prompt: "Continue where you stopped.",
+    menu_watchdog: "Watchdog",
+    menu_stuck_alert: "Stuck alert",
+    stuck_off: "Off",
+    minutes: "min",
+    menu_auto_continue: "Auto-continue after server errors",
+    menu_remind_waiting: "Remind when waiting",
+    menu_watch_codex: "Watch Codex sessions",
+    codex_title: "Watch Codex sessions",
+    codex_confirm: "Tamagent will add its hooks to ~/.codex/hooks.json, so the pet sees your Codex sessions. \
+                    The hooks send only the event name, the session id, the folder and a status, never your prompts.\n\n\
+                    Codex runs new hooks only after you trust them: type /hooks in the Codex CLI, \
+                    or open Settings > Hooks in the Codex app.",
+    codex_turn_on: "Turn on",
+    cancel: "Cancel",
+    codex_added: "Tamagent added its hooks to",
+    codex_trust: "Codex runs them after you trust them: type /hooks in the Codex CLI, \
+                  or open Settings > Hooks in the Codex app.",
+    codex_backup: "The old file is saved as",
+    codex_failed: "Cannot change the Codex hooks",
 };
 
 /// The texts the app shows.

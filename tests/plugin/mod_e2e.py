@@ -5,11 +5,12 @@ Usage: python3 tests/plugin/mod_e2e.py [path to claude]
 
 Runs an interactive Claude Code session in a pseudo-terminal with the plugin
 loaded and checks that text queued in a stand-in for the Tamagent app reaches
-the session as a user prompt:
+the session as a user prompt, and that the polls report activity:
 
   1. A stub server on a free loopback port plays the app (/health, /hook,
      /config, /outbox, refusing an Origin header or a Host that is not
-     loopback, as the app does) and the model API (/v1/messages answers PONG).
+     loopback, as the app does) and the model API (/v1/messages first asks
+     for the Bash command `sleep 4`, then answers PONG).
   2. The token file in a temporary HOME first holds a wrong token. After the
      first 401 the test writes the right one, so the module must read it again.
   3. The first /outbox poll with the right token gets a message with a wrong
@@ -17,6 +18,9 @@ the session as a user prompt:
      with the key from the key file, later polls get none. The test then looks
      for the text as a user prompt in the session transcript under the
      temporary CLAUDE_CONFIG_DIR, and checks the dropped text is not there.
+  4. Every poll carries `activity` (epoch ms) and `tool` (0 or 1). A poll
+     while `sleep 4` runs says tool=1, a later one tool=0, and by then the
+     activity time has moved on.
 
 Claude Code is found as the argument, else $TAMAGENT_TEST_CLAUDE, else
 `claude` on the PATH. The test skips (exit 0) when there is none, when it is
@@ -44,6 +48,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 PROMPT = "Reply with the single word PONG"
+SLEEP = "sleep 4"
 FORGED = "Reply with the single word FORGED"
 GOOD = "ab" * 32
 WRONG = "00" * 32
@@ -149,11 +154,11 @@ class Stub:
                 elif url.path.endswith("/count_tokens"):
                     self.reply(200, '{"input_tokens":1}')
                 elif url.path.endswith("/v1/messages"):
-                    stream = isinstance(body, dict) and body.get("stream")
-                    if stream:
-                        self.reply(200, sse_pong(), "text/event-stream")
+                    message = model_reply(body if isinstance(body, dict) else {})
+                    if isinstance(body, dict) and body.get("stream"):
+                        self.reply(200, sse(message), "text/event-stream")
                     else:
-                        self.reply(200, json.dumps(message_pong()))
+                        self.reply(200, json.dumps(message))
                 else:
                     self.reply(404, "{}")
 
@@ -170,26 +175,43 @@ class Stub:
             return [r for r in self.log if r["method"] == method and r["path"] == path]
 
 
-def message_pong():
+def model_reply(body):
+    """The main loop's request for the prompt gets a Bash call first; once its
+    result is in, and for every other request, the answer is PONG."""
+    messages = body.get("messages") or []
+    has_bash = any(isinstance(t, dict) and t.get("name") == "Bash" for t in body.get("tools") or [])
+    sent = json.dumps(messages)
+    if has_bash and PROMPT in sent and '"tool_result"' not in sent:
+        content = [{"type": "tool_use", "id": "toolu_e2e", "name": "Bash",
+                    "input": {"command": SLEEP, "description": "Wait 4 seconds"}}]
+        stop = "tool_use"
+    else:
+        content, stop = [{"type": "text", "text": "PONG"}], "end_turn"
     return {
         "id": "msg_e2e", "type": "message", "role": "assistant", "model": "claude-e2e",
-        "content": [{"type": "text", "text": "PONG"}],
-        "stop_reason": "end_turn", "stop_sequence": None,
+        "content": content, "stop_reason": stop, "stop_sequence": None,
         "usage": {"input_tokens": 1, "output_tokens": 1},
     }
 
 
-def sse_pong():
-    start = dict(message_pong(), content=[], stop_reason=None)
-    events = [
-        ("message_start", {"type": "message_start", "message": start}),
-        ("content_block_start", {"type": "content_block_start", "index": 0,
-                                 "content_block": {"type": "text", "text": ""}}),
-        ("content_block_delta", {"type": "content_block_delta", "index": 0,
-                                 "delta": {"type": "text_delta", "text": "PONG"}}),
-        ("content_block_stop", {"type": "content_block_stop", "index": 0}),
+def sse(message):
+    """The message as the streaming API sends it."""
+    start = dict(message, content=[], stop_reason=None)
+    events = [("message_start", {"type": "message_start", "message": start})]
+    for i, block in enumerate(message["content"]):
+        if block["type"] == "text":
+            first, delta = dict(block, text=""), {"type": "text_delta", "text": block["text"]}
+        else:
+            args = json.dumps(block["input"])
+            first, delta = dict(block, input={}), {"type": "input_json_delta", "partial_json": args}
+        events += [
+            ("content_block_start", {"type": "content_block_start", "index": i, "content_block": first}),
+            ("content_block_delta", {"type": "content_block_delta", "index": i, "delta": delta}),
+            ("content_block_stop", {"type": "content_block_stop", "index": i}),
+        ]
+    events += [
         ("message_delta", {"type": "message_delta", "usage": {"output_tokens": 1},
-                           "delta": {"stop_reason": "end_turn", "stop_sequence": None}}),
+                           "delta": {"stop_reason": message["stop_reason"], "stop_sequence": None}}),
         ("message_stop", {"type": "message_stop"}),
     ]
     return "".join(f"event: {name}\ndata: {json.dumps(data)}\n\n" for name, data in events)
@@ -327,7 +349,7 @@ def main():
 
     print(f"Claude Code {version}, stub on {stub.url}, folder {tmp}")
 
-    term = Terminal([cli, "--plugin-dir", str(plugin)], project, env)
+    term = Terminal([cli, "--plugin-dir", str(plugin), "--allowedTools", f"Bash({SLEEP})"], project, env)
     ok = False
     try:
         wait_for("a 401 for the wrong token",
@@ -370,6 +392,36 @@ def main():
             print("PASS emit.sh posted UserPromptSubmit for the submitted prompt")
         except AssertionError:
             print("INFO no UserPromptSubmit hook event arrived in 10 s")
+
+        def polls():
+            return [r["data"] for r in stub.requests("GET", "/outbox")]
+
+        def tool_done():
+            running = False
+            for poll in polls():
+                running = running or poll.get("tool") == ["1"]
+                if running and poll.get("tool") == ["0"]:
+                    return poll
+            return None
+
+        def tool_running():
+            return any(poll.get("tool") == ["1"] for poll in polls())
+
+        wait_for("a poll with tool=1 while the Bash call runs", tool_running, 30, term)
+        print(f"PASS a poll during `{SLEEP}` says tool=1")
+        done = wait_for("a poll with tool=0 after the Bash call", tool_done, 30, term)
+        print("PASS a poll after it says tool=0")
+        now = time.time() * 1000
+        for poll in polls():
+            activity, tool = poll.get("activity", [""])[0], poll.get("tool", [""])[0]
+            if not activity.isdigit() or abs(int(activity) - now) > 600_000 or tool not in ("0", "1"):
+                raise AssertionError(f"a poll without a valid activity and tool: {poll}")
+        print("PASS every poll carries activity (epoch ms) and tool")
+        if int(done["activity"][0]) <= int(polls()[0]["activity"][0]):
+            raise AssertionError("the activity time did not move during the turn")
+        print("PASS the activity time moved during the turn")
+        if any("limit_reset" in p for p in polls()):
+            print("INFO a poll carried limit_reset")
         if stub.requests("POST", "/v1/messages"):
             print("INFO the stub model API was called")
         ok = True

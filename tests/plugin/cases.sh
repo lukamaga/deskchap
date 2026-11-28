@@ -1,11 +1,12 @@
 #!/bin/sh
-# Test cases for plugin/scripts/emit.sh and start.sh. Start them with run.sh,
-# which sets these variables:
+# Test cases for plugin/scripts/emit.sh and start.sh, and for the app's Codex
+# hook. Start them with run.sh, which sets these variables:
 #   SH        shell under test (absolute path)
 #   URL       base URL of the stub app
 #   DEAD      base URL of a port that refuses connections (app not running)
 #   HANG      base URL of a port that accepts but never answers
 #   PLUGIN    the plugin folder
+#   CODEX_HOOK  app/src-tauri/resources/codex-hook.sh
 #   WORK      a temporary folder for this run
 #   LOG       request log of the stub app
 #   STATE     stub state folder (health_on switches /health on)
@@ -130,6 +131,32 @@ printf '{"session_id":"s2","hook_event_name":"Notification","message":"Claude ne
 check "emit keeps notification_type, drops message" '[ "$(body POST /hook)" = "{\"hook_event_name\": \"Notification\", \"notification_type\": \"permission_prompt\", \"session_id\": \"s2\"}" ]'
 
 reset
+printf '{"session_id":"s3","transcript_path":"/t","cwd":"/w","hook_event_name":"StopFailure","error":"rate_limit","error_details":"429 Too Many Requests","last_assistant_message":"API Error: Rate limit reached"}' |
+  HOME="$W/home" TAMAGENT_URL=$URL "$SH" "$EMIT"
+check "emit keeps the StopFailure error, drops error_details and the message" '[ "$(body POST /hook)" = "{\"cwd\": \"/w\", \"error\": \"rate_limit\", \"hook_event_name\": \"StopFailure\", \"session_id\": \"s3\"}" ]'
+
+# The body emit.sh posts for a StopFailure whose error is the JSON value $1.
+stop_failure() {
+  reset
+  printf '{"session_id":"s4","hook_event_name":"StopFailure","error":%s}' "$1" | HOME="$W/home" TAMAGENT_URL=$URL "$SH" "$EMIT"
+  body POST /hook
+}
+no_error='{"hook_event_name": "StopFailure", "session_id": "s4"}'
+e40=abcdefghijklmnopqrstuvwxyz_abcdefghijklm
+check "emit keeps an error of 40 characters" '[ "$(stop_failure "\"$e40\"")" = "{\"error\": \"$e40\", \"hook_event_name\": \"StopFailure\", \"session_id\": \"s4\"}" ]'
+for err in "\"${e40}n\"" '"Rate Limit"' '"rate-limit"' '"server_error2"' '""' '"rate_limit\u0041"' 'null' '{"kind":"rate_limit"}'; do
+  check "emit drops the error $err" '[ "$(stop_failure "$err")" = "$no_error" ]'
+done
+
+reset
+printf '{"error":"overloaded","session_id":"s5","hook_event_name":"StopFailure"}' | HOME="$W/home" TAMAGENT_URL=$URL "$SH" "$EMIT"
+check "emit keeps the error when it comes before hook_event_name" '[ "$(body POST /hook)" = "{\"error\": \"overloaded\", \"hook_event_name\": \"StopFailure\", \"session_id\": \"s5\"}" ]'
+
+reset
+printf '{"session_id":"s6","hook_event_name":"PostToolUseFailure","tool_name":"Bash","error":"failed"}' | HOME="$W/home" TAMAGENT_URL=$URL "$SH" "$EMIT"
+check "emit sends error for StopFailure only" '[ "$(body POST /hook)" = "{\"hook_event_name\": \"PostToolUseFailure\", \"session_id\": \"s6\"}" ]'
+
+reset
 for ep in sdk-cli sdk-ts sdk-py; do
   printf '{"hook_event_name":"Stop","session_id":"s1"}' |
     env HOME="$W/home" CLAUDE_CODE_ENTRYPOINT=$ep TAMAGENT_URL=$URL "$SH" "$EMIT"
@@ -199,6 +226,68 @@ token_file "$W/cwd/C:/Users/T" tokwin
   env FAKE_UNAME=MINGW64_NT-10.0-19045 FAKE_ROOT="$W/root" USERPROFILE='C:\Users\T' HOME="$W/home" \
     TAMAGENT_URL=$URL PATH="$FAKES:$BASEPATH" "$SH" "$EMIT")
 check "emit sends the token from %USERPROFILE%, path from cygpath -m" '[ "$(token POST /hook)" = tokwin ] && grep -qF -- "-H @C:/Users/T/.tamagent/hook-header" "$FAKE_LOG.curl"'
+
+echo "== codex-hook.sh (the hook the app writes for Codex)"
+reset
+token_file "$W/home" tokcx
+out=$(printf '{"session_id":"c1","transcript_path":null,"cwd":"/w/p","hook_event_name":"SessionStart","model":"gpt-5","source":"startup"}' |
+  env HOME="$W/home" TAMAGENT_URL=$URL PATH="$FAKES:$BASEPATH" "$SH" "$CODEX_HOOK"; echo "rc=$?")
+check "codex hook prints nothing and exits 0" '[ "$out" = "rc=0" ]'
+check "codex hook body: event, session, cwd and agent" '[ "$(body POST /hook)" = "{\"agent\": \"codex\", \"cwd\": \"/w/p\", \"hook_event_name\": \"SessionStart\", \"session_id\": \"c1\"}" ]'
+check "codex hook sends the token from ~/.tamagent/hook-header as a file" '[ "$(token POST /hook)" = tokcx ] && grep -qF -- "-H @$W/home/.tamagent/hook-header" "$FAKE_LOG.curl" && ! grep -q tokcx "$FAKE_LOG.curl"'
+check "codex hook sent JSON content type, no Origin" '[ "$(headers)" = "application/json None" ]'
+
+reset
+printf '{"session_id":"c2","transcript_path":"/t","cwd":"/w","hook_event_name":"PostModelRequest","model":"m","turn_id":"t1","status":"failed","error":"stream disconnected","attempt_number":1,"token_usage":null}' |
+  HOME="$W/home" TAMAGENT_URL=$URL "$SH" "$CODEX_HOOK"
+check "codex hook keeps the status of PostModelRequest, drops its error" '[ "$(body POST /hook)" = "{\"agent\": \"codex\", \"cwd\": \"/w\", \"hook_event_name\": \"PostModelRequest\", \"session_id\": \"c2\", \"status\": \"failed\"}" ]'
+
+reset
+printf '{"session_id":"c3","transcript_path":"/t","cwd":"/w","hook_event_name":"PreToolUse","model":"m","turn_id":"t1","tool_name":"update_plan","tool_input":{"plan":[{"step":"a","status":"completed"}],"cwd":"/nested","session_id":"nested"}}' |
+  HOME="$W/home" TAMAGENT_URL=$URL "$SH" "$CODEX_HOOK"
+check "codex hook ignores a status and keys inside tool input" '[ "$(body POST /hook)" = "{\"agent\": \"codex\", \"cwd\": \"/w\", \"hook_event_name\": \"PreToolUse\", \"session_id\": \"c3\"}" ]'
+
+reset
+python3 -I -c '
+import json, sys
+d = {
+    "session_id": "c4",
+    "transcript_path": "/t/x.jsonl",
+    "cwd": "/w/caf\u00e9 \u4e16 \"q\" \\b",
+    "hook_event_name": "UserPromptSubmit",
+    "model": "m",
+    "prompt": "secret \"status\": \"failed\" " + "x" * 300000,
+}
+with open(sys.argv[1], "w", encoding="utf-8") as f:
+    f.write(json.dumps(d, ensure_ascii=False, indent=2))' "$W/big.json"
+want=$(python3 -I -c '
+import json, sys
+d = json.load(open(sys.argv[1], encoding="utf-8"))
+out = {k: d[k] for k in ("cwd", "hook_event_name", "session_id")}
+out["agent"] = "codex"
+print(json.dumps(out, sort_keys=True))' "$W/big.json")
+HOME="$W/home" TAMAGENT_URL=$URL "$SH" "$CODEX_HOOK" <"$W/big.json"
+check "codex hook drops the prompt; escapes and UTF-8 kept in a 300 KB pretty input" '[ "$(body POST /hook)" = "$want" ]'
+
+reset
+printf '' | HOME="$W/home" TAMAGENT_URL=$URL "$SH" "$CODEX_HOOK"
+check "codex hook with empty input posts only the agent" '[ "$(body POST /hook)" = "{\"agent\": \"codex\"}" ]'
+
+reset
+t0=$(now_ms)
+out=$(printf '{"hook_event_name":"Stop","session_id":"c5"}' | HOME="$W/home" TAMAGENT_URL=$DEAD "$SH" "$CODEX_HOOK"; echo "rc=$?")
+t1=$(now_ms)
+check "codex hook with app down: silent, rc 0, within 5 s (took $((t1 - t0)) ms)" '[ "$out" = "rc=0" ] && [ $((t1 - t0)) -lt 5000 ]'
+
+reset
+t0=$(now_ms)
+out=$(printf '{"hook_event_name":"Stop","session_id":"c5"}' | HOME="$W/home" TAMAGENT_URL=$HANG "$SH" "$CODEX_HOOK"; echo "rc=$?")
+t1=$(now_ms)
+check "codex hook with a hung app: silent, rc 0, within 5 s (took $((t1 - t0)) ms)" '[ "$out" = "rc=0" ] && [ $((t1 - t0)) -lt 5000 ]'
+
+reset
+out=$(printf '{}' | PATH=/nonexistent "$SH" "$CODEX_HOOK"; echo "rc=$?")
+check "codex hook without curl: silent, rc 0" '[ "$out" = "rc=0" ]'
 
 echo "== start.sh, app answers /health"
 reset

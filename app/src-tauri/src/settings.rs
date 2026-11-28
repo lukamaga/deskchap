@@ -9,6 +9,9 @@ pub const MAX_SIZE: u32 = 320;
 pub const DEFAULT_SIZE: u32 = 120;
 pub const SHOW_WITH_CLAUDE: &str = "with-claude";
 pub const SHOW_ALWAYS: &str = "always";
+/// The stuck alert choices in minutes; 0 is off.
+pub const STUCK_MINUTES: [u32; 4] = [0, 3, 5, 10];
+pub const DEFAULT_STUCK_MINUTES: u32 = 5;
 
 /// Window position: the centre of the pet sprite in physical screen pixels.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -29,6 +32,28 @@ pub struct PluginConfig {
     pub show: Option<String>,
 }
 
+/// The Watchdog submenu.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Watchdog {
+    /// Minutes without activity before a busy session counts as stuck; 0 is off.
+    pub stuck_minutes: u32,
+    pub auto_continue: bool,
+    pub remind_waiting: bool,
+    pub watch_codex: bool,
+}
+
+impl Default for Watchdog {
+    fn default() -> Self {
+        Watchdog {
+            stuck_minutes: DEFAULT_STUCK_MINUTES,
+            auto_continue: false,
+            remind_waiting: true,
+            watch_codex: false,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Settings {
@@ -39,6 +64,7 @@ pub struct Settings {
     pub position: Option<Position>,
     pub launch_at_login: bool,
     pub last_plugin_config: PluginConfig,
+    pub watchdog: Watchdog,
 }
 
 impl Default for Settings {
@@ -50,6 +76,7 @@ impl Default for Settings {
             position: None,
             launch_at_login: false,
             last_plugin_config: PluginConfig::default(),
+            watchdog: Watchdog::default(),
         }
     }
 }
@@ -60,6 +87,9 @@ impl Settings {
         self.size = self.size.clamp(MIN_SIZE, MAX_SIZE);
         if !valid_show(&self.show) {
             self.show = SHOW_WITH_CLAUDE.into();
+        }
+        if !STUCK_MINUTES.contains(&self.watchdog.stuck_minutes) {
+            self.watchdog.stuck_minutes = DEFAULT_STUCK_MINUTES;
         }
         self
     }
@@ -184,16 +214,24 @@ mod tests {
             position: Some(Position { x: 10, y: -20 }),
             launch_at_login: true,
             last_plugin_config: PluginConfig { size: Some(96), ..Default::default() },
+            watchdog: Watchdog { stuck_minutes: 10, auto_continue: true, remind_waiting: false, watch_codex: true },
             ..Default::default()
         };
         save(&path, &s).unwrap();
         assert_eq!(load(&path), s);
         let text = std::fs::read_to_string(&path).unwrap();
         assert!(text.contains("\"launchAtLogin\": true") && text.contains("\"lastPluginConfig\""));
+        assert!(text.contains("\"stuckMinutes\": 10") && text.contains("\"autoContinue\": true"));
+        assert!(text.contains("\"remindWaiting\": false") && text.contains("\"watchCodex\": true"));
         // Broken or out-of-range values fall back.
-        std::fs::write(&path, r#"{"size": 5000, "show": "sometimes", "pet": "x"}"#).unwrap();
+        std::fs::write(&path, r#"{"size": 5000, "show": "sometimes", "pet": "x", "watchdog": {"stuckMinutes": 7}}"#)
+            .unwrap();
         let s = load(&path);
         assert_eq!((s.size, s.show.as_str(), s.pet.as_str()), (MAX_SIZE, "with-claude", "x"));
+        assert_eq!(s.watchdog, Watchdog::default());
+        // An older file without the watchdog gets the defaults: stuck 5, remind on, the rest off.
+        std::fs::write(&path, r#"{"size": 96}"#).unwrap();
+        assert_eq!(load(&path).watchdog, Watchdog::default());
         std::fs::write(&path, "{broken").unwrap();
         assert_eq!(load(&path), Settings::default());
         std::fs::remove_dir_all(&dir).unwrap();

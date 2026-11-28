@@ -46,9 +46,9 @@ const BUILTINS: [Builtin; 5] = [
         sheet: include_bytes!("../../../pets/byte/spritesheet.webp"),
     },
     Builtin {
-        id: "misha",
-        json: include_str!("../../../pets/misha/pet.json"),
-        sheet: include_bytes!("../../../pets/misha/spritesheet.webp"),
+        id: "smoky",
+        json: include_str!("../../../pets/smoky/pet.json"),
+        sheet: include_bytes!("../../../pets/smoky/spritesheet.webp"),
     },
 ];
 
@@ -363,7 +363,7 @@ mod tests {
         let mut pets = Vec::new();
         add_builtin(&mut pets);
         let ids: Vec<&str> = pets.iter().map(|p| p.id.as_str()).collect();
-        assert_eq!(ids, ["tama", "pip", "puff", "byte", "misha"]);
+        assert_eq!(ids, ["tama", "pip", "puff", "byte", "smoky"]);
         for p in &pets {
             assert_eq!(
                 (p.version, p.rows, p.source, p.builtin, p.pixel_art),

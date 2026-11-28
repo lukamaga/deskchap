@@ -40,7 +40,7 @@ Tamagent is a desktop pet for Claude Code on macOS and Windows. It sits on top o
 
 It has two parts. A Claude Code plugin sends hook events to the app and installs the app on first use. The app, built with Tauri 2, combines those events with the session list that Claude Code keeps in `~/.claude/sessions` and draws the pet.
 
-Pets use the Codex pet format. Five pets ship with Tamagent, all drawn for this project and released under CC0: Tama (the default), Pip, Puff, Byte and Misha. Pets you make with Create pet in Codex show up in Tamagent without any extra step.
+Pets use the Codex pet format. Five pets ship with Tamagent, all drawn for this project and released under CC0: Tama (the default), Pip, Puff, Byte and Smoky. Pets you make with Create pet in Codex show up in Tamagent without any extra step.
 
 ## Highlights
 
@@ -53,7 +53,7 @@ Pets use the Codex pet format. Five pets ship with Tamagent, all drawn for this 
 | **Codex pets** | Any Codex pet works, version 1 or 2. Version 2 pets follow the cursor with their eyes in 16 directions. |
 | **Stays out of the way** | Transparent, always on top, not in the Dock or taskbar. The pet never takes focus; only the compose window does, when you open it. Clicks next to the pet go to the window underneath. By default it shows only while Claude runs. |
 | **Acts only when you ask** | The hooks are async, so Claude Code never waits for the pet and never reads its output. The pet cannot approve a tool. Text reaches a session only when you send it from the compose window. |
-| **Local only** | The app listens on `127.0.0.1`, takes events only with its token and refuses requests from web pages. The hooks send four fields, never your prompts. No telemetry, no accounts. |
+| **Local only** | The app listens on `127.0.0.1`, takes events only with its token and refuses requests from web pages. The hooks send a few fields, never your prompts. No telemetry, no accounts. |
 | **Installs itself** | On the first session start the plugin downloads the app for your system from GitHub Releases, checks its SHA-256 and starts it. |
 
 ## How it works
@@ -70,7 +70,7 @@ flowchart LR
 ```
 
 1. **Start.** When a session starts, the plugin's `start.sh` asks `http://127.0.0.1:47823/health`. If the app does not answer, the script starts it, and on first use downloads it from GitHub Releases first. Then it sends your `/config` settings to the app.
-2. **Events.** On every hook event (session start, prompt, permission request, notification, tool failure, stop, stop failure, session end) `emit.sh` posts four fields to the app with `curl` and exits: the event name, the session id, the folder and the notification type. Prompts and tool input stay in the script, and Claude Code does not wait for it. Runs without a terminal (`claude -p`, the Agent SDK) send nothing.
+2. **Events.** On every hook event (session start, prompt, permission request, notification, tool failure, stop, stop failure, session end) `emit.sh` posts a few fields to the app with `curl` and exits: the event name, the session id, the folder, the notification type and, for a stop failure, the kind of error. Prompts and tool input stay in the script, and Claude Code does not wait for it. Runs without a terminal (`claude -p`, the Agent SDK) send nothing.
 3. **Registry.** Once a second the app reads the session files that Claude Code keeps in `~/.claude/sessions/`: which sessions are alive, whether each one is busy, idle or waiting, its name and folder, and where it runs.
 4. **State.** The app merges both sources into one session table, ranks the sessions and picks one state for the pet.
 5. **Click.** A click opens the top-ranked session and marks it as seen, so its Done or Failed bubble goes away. A Needs you bubble stays until the session stops waiting.
@@ -142,6 +142,7 @@ Right-click the pet, or click the Tamagent icon in the menu bar (macOS) or the s
 | **Pet** | Every pet found, with a check mark on the current one. |
 | **Size** | Tiny 64, Small 96, Medium 120, Large 176, Huge 240, or **Custom size...**: a small window with a slider from 48 to 320 and Reset. The pet resizes while you drag. |
 | **Show** | With Claude or Always. |
+| **Watchdog** | Stuck alert, auto-continue after server errors, the waiting reminder and Codex sessions. See [Watchdog](#watchdog). |
 | **Launch at login** | Starts Tamagent when you log in. |
 | **Hide for now** | Hides the pet until its state changes. While it is hidden, the item reads **Show pet**. Opening Tamagent again (Spotlight, Finder or Launchpad on macOS, the Start menu on Windows) also shows it. |
 | **Quit Tamagent** | Quits the app. The next session start launches it again. |
@@ -174,7 +175,7 @@ Dictation is part of the system and free. On macOS, if Dictation is off, macOS o
 ## Pets
 
 <p align="center">
-  <img src="docs/media/pets.png" alt="The five pets that ship with Tamagent in five states: idle, needs you, working, failed and done. Tama is an egg with a sprout, Pip a coral octopus with a heart light, Puff a pufferfish that puffs up when something fails, Byte a retro computer whose screen shows what it is doing, Misha a Russian Blue cat that types on a tiny keyboard." width="100%">
+  <img src="docs/media/pets.png" alt="The five pets that ship with Tamagent in five states: idle, needs you, working, failed and done. Tama is an egg with a sprout, Pip a coral octopus with a heart light, Puff a pufferfish that puffs up when something fails, Byte a retro computer whose screen shows what it is doing, Smoky a Russian Blue cat that types on a tiny keyboard." width="100%">
 </p>
 
 | Pet | What it is |
@@ -183,9 +184,9 @@ Dictation is part of the system and free. On macOS, if Dictation is off, macOS o
 | **Pip** | A coral octopus with a heart light that pulses while it works. |
 | **Puff** | A pufferfish that blows bubbles while it works and puffs up with spikes when something fails. |
 | **Byte** | A tiny retro computer. Its screen shows code while it works, a question mark when it needs you and a check mark when it is done. |
-| **Misha** | A Russian Blue cat with green eyes. It types on a tiny keyboard while it works and gives a slow happy blink when it is done. |
+| **Smoky** | A Russian Blue cat with green eyes. It types on a tiny keyboard while it works and gives a slow happy blink when it is done. |
 
-Choose one in the **Pet** menu, or set **Pet** in `/config` to `tama`, `pip`, `puff`, `byte` or `misha`. All five are built into the app, so they work right after install on macOS and Windows. Each one comes from a script in [`tools/`](tools) (`make_tama.py`, `make_pip.py`, `make_puff.py`, `make_byte.py`, `make_misha.py`), so you can change it and rebuild it.
+Choose one in the **Pet** menu, or set **Pet** in `/config` to `tama`, `pip`, `puff`, `byte` or `smoky`. All five are built into the app, so they work right after install on macOS and Windows. Each one comes from a script in [`tools/`](tools) (`make_tama.py`, `make_pip.py`, `make_puff.py`, `make_byte.py`, `make_smoky.py`), so you can change it and rebuild it.
 
 ## Your own pet
 
@@ -227,14 +228,39 @@ A click opens the session that needs you most: the one waiting longest, else the
 
 `claude://code/continue` is the link the Claude desktop app uses in its own Dock menu. It is not documented, so a Claude update may change it. In a terminal, macOS brings the app forward, not a particular tab.
 
+## Watchdog
+
+The **Watchdog** submenu helps with sessions that stop or stall:
+
+| Option | Default | What it does |
+|---|---|---|
+| **Stuck alert** | 5 min | A working session with no activity for 3, 5 or 10 minutes, and no tool running, shows `Stuck? · my-app` with the waiting animation. A click opens it. Needs Claude Code 2.1.287 or later, whose hooks module reports the activity. |
+| **Auto-continue after server errors** | off | After a server error, the app waits 30 seconds and sends "Continue where you stopped." to that session if it is still idle. At most 2 in a row; your own prompt resets the count. Never for usage limits: Claude Code continues by itself when they reset. |
+| **Remind when waiting** | on | After 10 minutes of waiting for you, the pet waves once and the bubble says `Still waiting · my-app`. |
+| **Watch Codex sessions** | off | Shows Codex sessions too, as `my-app (Codex)`. A click opens the thread in the Codex app. macOS only. |
+
+A failed turn shows why: `Limit · my-app` (with `resets 15:00` when the reset time is known, or `resets Tue 15:00` when it is more than 20 hours away), `Server error`, `Log in again`, `Billing`, or `Failed`. A click on `Server error` sends "Continue where you stopped." to that session when its hooks module runs, else it opens the session.
+
+**Fallback model.** Claude Code can switch models by itself when a model is overloaded or unavailable. Add `fallbackModel` to `~/.claude/settings.json`:
+
+```json
+{
+  "fallbackModel": ["claude-sonnet-5", "claude-haiku-5-5"]
+}
+```
+
+It tries them in order, at most three, for the current turn only. Login, billing and rate limit errors never switch. See [Fallback model chains](https://code.claude.com/docs/en/model-config#fallback-model-chains).
+
+**Codex trust step.** Turning on **Watch Codex sessions** asks first, then adds Tamagent's hooks to `~/.codex/hooks.json` and keeps a backup. The hooks send only the event name, the session id, the folder and a status. Codex runs new hooks only after you trust them: type `/hooks` in the Codex CLI, or open **Settings** > **Hooks** in the Codex app. Turning it off removes the hooks again.
+
 ## Privacy and security
 
 - **Everything stays on your machine.** The only network request is the plugin's download of the app from GitHub Releases, over HTTPS.
-- **Four fields, no prompts.** Claude Code gives each hook the full event, with your prompt or the tool input. `emit.sh` posts only the event name, the session id, the folder and the notification type. The rest never leaves the script. The app keeps these fields in memory only.
+- **A few fields, no prompts.** Claude Code gives each hook the full event, with your prompt or the tool input. `emit.sh` posts only the event name, the session id, the folder, the notification type and, for a stop failure, the kind of error such as `rate_limit`. The rest never leaves the script. The hooks module adds only when the session last did something, whether a tool runs and when a used-up limit resets. The app keeps these values in memory only.
 - **Loopback only.** The app listens on `127.0.0.1:47823`. It refuses any request with an `Origin` header, so web pages cannot talk to it, and any `Host` other than `127.0.0.1`, `localhost` or `[::1]`, which blocks DNS rebinding. A request without `Host` is accepted, since browsers always send one. Bodies over 64 KiB are refused.
 - **A token for the hooks.** At every start the app writes a new random token to `~/.tamagent/hook-header`, readable only by you: file mode 0600 on macOS, your user profile folder on Windows. `/hook`, `/config`, `/state` and `/outbox` answer 401 without it; only `/health` is open. The scripts hand the file to `curl`, so the token never shows in the process list. Other users on the machine cannot read your sessions, your compose text or send events.
-- **The pet cannot act on its own.** The hooks are async: Claude Code does not wait for them and does not read their output, so nothing can approve a tool. Text reaches a session only from the compose window. The hooks module submits it only from a reply that carries a second secret, `~/.tamagent/outbox-key`, which it reads from the file and never sends. Another program on the port cannot add text to a session.
-- **Minimal reading.** The app reads `~/.claude/sessions/*.json` (or `$CLAUDE_CONFIG_DIR/sessions`) and never the `*.key` files next to them. On macOS it counts only sessions whose process runs as you. It writes its own `settings.json`, the token and outbox key files and the webview's cache, and with Launch at login a LaunchAgent (macOS) or a Run registry value (Windows).
+- **The pet cannot act on its own.** The hooks are async: Claude Code does not wait for them and does not read their output, so nothing can approve a tool. Text reaches a session only from the compose window, or as "Continue where you stopped." after a server error, when you click or turn on auto-continue. The hooks module submits it only from a reply that carries a second secret, `~/.tamagent/outbox-key`, which it reads from the file and never sends. Another program on the port cannot add text to a session.
+- **Minimal reading.** The app reads `~/.claude/sessions/*.json` (or `$CLAUDE_CONFIG_DIR/sessions`) and never the `*.key` files next to them. On macOS it counts only sessions whose process runs as you. It writes its own `settings.json`, the token and outbox key files and the webview's cache, with Launch at login a LaunchAgent (macOS) or a Run registry value (Windows), and with Watch Codex sessions `~/.tamagent/codex-hook.sh` and its hooks in `~/.codex/hooks.json`.
 - **No telemetry.** No analytics, no accounts, no update checks.
 - **Checked downloads.** The plugin checks the app against `SHA256SUMS` from the same release. That catches a broken download; it does not prove who published the release.
 
@@ -250,7 +276,7 @@ To report a vulnerability, see [SECURITY.md](SECURITY.md).
 
    ```sh
    curl http://127.0.0.1:47823/health
-   # {"name":"tamagent","version":"0.2.0"}
+   # {"name":"tamagent","version":"0.3.0"}
    ```
 
    No answer: start a new Claude Code session, or start Tamagent by hand.

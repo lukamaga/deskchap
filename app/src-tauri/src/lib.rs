@@ -8,8 +8,10 @@
 //! Changes to the tray menu, the `pet-state` event and show/hide run on the main
 //! thread and read the latest state there, so they are applied in order.
 
+mod codex;
 mod compose;
 mod cursor;
+mod dialog;
 mod dictation;
 mod focus;
 mod geometry;
@@ -21,6 +23,7 @@ mod sessions;
 mod settings;
 mod texts;
 mod visibility;
+mod watchdog;
 
 use geometry::{Rect, BAR_SPACE, BUBBLE_SPACE};
 use serde_json::{json, Value};
@@ -46,6 +49,7 @@ fn now_ms() -> i64 {
 
 /// Shared app state.
 struct Core {
+    home: PathBuf,
     sessions: sessions::Sessions,
     settings: Settings,
     settings_path: PathBuf,
@@ -88,6 +92,7 @@ impl Core {
             show: self.settings.show.clone(),
             launch_at_login: self.settings.launch_at_login,
             hidden: self.hidden_for_now,
+            watchdog: self.settings.watchdog.clone(),
         }
     }
 
@@ -99,10 +104,13 @@ impl Core {
             .map(|s| {
                 json!({
                     "sessionId": s.session_id,
+                    "agent": s.agent,
                     "label": s.label(),
                     "status": s.status(),
                     "done": s.done_at.is_some(),
                     "failed": s.failed_at.is_some(),
+                    "error": s.error,
+                    "stuck": s.watch.stuck,
                     "entrypoint": s.entrypoint,
                     "pid": s.pid,
                     "inRegistry": s.in_registry,
@@ -136,15 +144,29 @@ fn core(app: &AppHandle) -> Shared {
     app.state::<Shared>().inner().clone()
 }
 
-/// Recomputes the pet state, pushes changes to the frontend and the tray, and
-/// applies the visibility rule.
+/// Recomputes the pet state, runs the watchdog, pushes changes to the frontend
+/// and the tray, and applies the visibility rule.
 fn refresh(app: &AppHandle) {
     let shared = core(app);
-    let (state_changed, tray_changed) = {
-        let mut c = shared.lock();
+    let (state_changed, tray_changed, wave) = {
+        let mut guard = shared.lock();
+        let c = &mut *guard;
         let now = now_ms();
+        let t = texts::get();
         c.sessions.expire(now);
-        let mut st = c.sessions.aggregate(texts::get());
+        let cfg = watchdog::Config::from_settings(&c.settings);
+        let outbox = &c.outbox;
+        let events = watchdog::tick(c.sessions.iter_mut(), now, &cfg, |id| outbox.alive(id, now));
+        let mut wave = false;
+        for e in events {
+            match e {
+                watchdog::Event::Remind(_) => wave = true,
+                watchdog::Event::Continue(id) => {
+                    c.outbox.push(&id, t.continue_prompt.to_string(), now);
+                }
+            }
+        }
+        let mut st = c.sessions.aggregate(t, now);
         if c.note.as_ref().is_some_and(|(_, until)| now >= *until) {
             c.note = None;
         }
@@ -162,8 +184,12 @@ fn refresh(app: &AppHandle) {
         if tray_changed {
             c.tray_model = model;
         }
-        (state_changed, tray_changed)
+        (state_changed, tray_changed, wave)
     };
+    // The waiting reminder.
+    if wave {
+        let _ = app.emit("oneshot", sessions::OneShot::Waving.row());
+    }
     if state_changed || tray_changed {
         let a = app.clone();
         let _ = app.run_on_main_thread(move || apply_ui(&a, state_changed, tray_changed));
@@ -340,16 +366,33 @@ fn save_position(app: &AppHandle) {
 }
 
 /// Opens a session (the top-ranked one when `id` is `None`) and marks it seen.
+/// When the top-ranked one stopped on a server error and its mod is alive, it
+/// gets the continue prompt instead.
 fn open_session(app: &AppHandle, id: Option<String>) {
-    let (route, seen) = {
+    let t = texts::get();
+    let (route, seen, resumed) = {
         let shared = core(app);
-        let c = shared.lock();
+        let mut guard = shared.lock();
+        let c = &mut *guard;
+        let now = now_ms();
         let s = match &id {
             Some(id) => c.sessions.get(id),
             None => c.sessions.ranked().first().copied(),
         };
-        (focus::route(s), s.map(|s| s.session_id.clone()))
+        let resume = id.is_none()
+            && s.is_some_and(|s| s.category() == 2 && s.server_error() && c.outbox.alive(&s.session_id, now));
+        let label = s.map(|s| s.label()).unwrap_or_default();
+        let (route, seen) = (focus::route(s), s.map(|s| s.session_id.clone()));
+        if let Some(sid) = seen.as_deref().filter(|_| resume) {
+            c.outbox.push(sid, t.continue_prompt.to_string(), now);
+            c.sessions.mark_seen(sid);
+        }
+        (route, seen, resume.then_some(label))
     };
+    if let Some(label) = resumed {
+        compose::show_note(app, format!("{} \u{b7} {label}", t.sent));
+        return;
+    }
     if let Err(e) = focus::open(&route) {
         eprintln!("tamagent: cannot open {route:?}: {e}");
     }
@@ -372,6 +415,43 @@ fn toggle_login(app: &AppHandle) {
         Ok(()) => update_settings(app, |s| s.launch_at_login = enable),
         Err(e) => eprintln!("tamagent: launch at login: {e}"),
     }
+}
+
+/// Turns Codex watching off, or on after the user agrees, and shows errors.
+/// Runs on a thread of its own: the dialogs wait for an answer.
+fn toggle_codex(app: &AppHandle) {
+    static BUSY: Mutex<()> = Mutex::new(());
+    let Ok(_one_at_a_time) = BUSY.try_lock() else { return };
+    let t = texts::get();
+    let (home, on) = {
+        let shared = core(app);
+        let c = shared.lock();
+        (c.home.clone(), c.settings.watchdog.watch_codex)
+    };
+    if on {
+        match codex::disable(&home) {
+            Ok(()) => {
+                core(app).lock().sessions.forget_agent(sessions::Agent::Codex);
+                update_settings(app, |s| s.watchdog.watch_codex = false);
+            }
+            Err(e) => dialog::error(t.codex_failed, &e),
+        }
+    } else if dialog::confirm(t.codex_title, t.codex_confirm, t.codex_turn_on, t.cancel) {
+        match codex::enable(&home) {
+            Ok(done) => {
+                update_settings(app, |s| s.watchdog.watch_codex = true);
+                if done.needs_trust {
+                    let mut text = format!("{} {}.\n\n{}", t.codex_added, done.hooks_file.display(), t.codex_trust);
+                    if let Some(b) = &done.backup {
+                        text.push_str(&format!("\n\n{} {}.", t.codex_backup, b.display()));
+                    }
+                    dialog::info(t.codex_title, &text);
+                }
+            }
+            Err(e) => dialog::error(t.codex_failed, &e),
+        }
+    }
+    rebuild_tray(app);
 }
 
 /// The menu toggles a check mark itself when it is clicked, even when the
@@ -407,6 +487,23 @@ fn on_menu(app: &AppHandle, id: &str) {
         }
         Some(Action::ToggleLogin) => {
             toggle_login(app);
+            rebuild_tray(app);
+        }
+        Some(Action::Stuck(n)) => {
+            update_settings(app, |s| s.watchdog.stuck_minutes = n);
+            rebuild_tray(app);
+        }
+        Some(Action::ToggleAutoContinue) => {
+            update_settings(app, |s| s.watchdog.auto_continue = !s.watchdog.auto_continue);
+            rebuild_tray(app);
+        }
+        Some(Action::ToggleRemind) => {
+            update_settings(app, |s| s.watchdog.remind_waiting = !s.watchdog.remind_waiting);
+            rebuild_tray(app);
+        }
+        Some(Action::ToggleCodex) => {
+            let a = app.clone();
+            std::thread::spawn(move || toggle_codex(&a));
             rebuild_tray(app);
         }
         Some(Action::Hide) => {
@@ -619,8 +716,11 @@ impl server::Backend for HttpBackend {
         core(&self.0).lock().state_json()
     }
 
-    fn outbox(&self, session: &str) -> Value {
-        json!(core(&self.0).lock().outbox.poll(session, now_ms()))
+    fn outbox(&self, session: &str, report: watchdog::ModReport) -> Value {
+        let shared = core(&self.0);
+        let mut c = shared.lock();
+        c.sessions.report(session, report);
+        json!(c.outbox.poll(session, now_ms()))
     }
 }
 
@@ -708,12 +808,15 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     if let Ok(enabled) = app.autolaunch().is_enabled() {
         loaded.launch_at_login = enabled;
     }
+    // And Codex's hooks file for "Watch Codex sessions".
+    loaded.watchdog.watch_codex = codex::is_enabled(&home);
     let mut pet_roots = vec![(home.join(".tamagent/pets"), "tamagent"), (home.join(".codex/pets"), "codex")];
     if let Ok(res) = app.path().resource_dir() {
         pet_roots.push((res.join("pets"), "bundled"));
     }
     let size = loaded.size;
     app.manage(Shared(Arc::new(Mutex::new(Core {
+        home: home.clone(),
         sessions: Default::default(),
         settings: loaded,
         settings_path,

@@ -3,6 +3,7 @@
 //! the thread that reads the registry lives in `lib.rs`.
 
 use crate::texts::Texts;
+use crate::watchdog::{self, ModReport, Reason};
 use serde::Serialize;
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
@@ -43,10 +44,20 @@ impl Status {
     }
 }
 
+/// Who runs a session. Codex sessions are known only from hooks.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Agent {
+    #[default]
+    Claude,
+    Codex,
+}
+
 #[derive(Clone, Debug, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Session {
     pub session_id: String,
+    pub agent: Agent,
     pub pid: Option<u32>,
     pub cwd: Option<String>,
     pub name: Option<String>,
@@ -61,11 +72,18 @@ pub struct Session {
     pub done_at: Option<i64>,
     /// Set by `StopFailure`, unseen until cleared.
     pub failed_at: Option<i64>,
+    /// The `error` of that `StopFailure`, such as `server_error`.
+    pub error: Option<String>,
     pub in_registry: bool,
     pub last_hook_at: i64,
     /// Registry reads in a row that did not list this session.
     #[serde(skip)]
     pub missing_reads: u8,
+    /// What the session's mod reported with its last poll.
+    #[serde(skip)]
+    pub report: ModReport,
+    #[serde(skip)]
+    pub watch: watchdog::State,
 }
 
 impl Session {
@@ -84,22 +102,39 @@ impl Session {
         self.registry_status.or(self.hook_status).unwrap_or(Status::Idle)
     }
 
-    /// Registry `name`, else the folder name of `cwd`, else "Claude".
+    /// Registry `name`, else the folder name of `cwd`, else "Claude". Codex
+    /// sessions get " (Codex)" after the folder name, or are just "Codex".
     pub fn label(&self) -> String {
-        if let Some(n) = self.name.as_deref().map(str::trim).filter(|n| !n.is_empty()) {
-            return n.to_string();
+        let named = self.name.as_deref().map(str::trim).filter(|n| !n.is_empty()).map(str::to_string);
+        let found = named.or_else(|| {
+            self.cwd
+                .as_deref()
+                .and_then(|c| Path::new(c).file_name())
+                .map(|f| f.to_string_lossy().into_owned())
+                .filter(|f| !f.is_empty())
+        });
+        match (self.agent, found) {
+            (Agent::Claude, f) => f.unwrap_or_else(|| "Claude".to_string()),
+            (Agent::Codex, Some(f)) => format!("{f}{}", crate::texts::get().codex_suffix),
+            (Agent::Codex, None) => "Codex".to_string(),
         }
-        self.cwd
-            .as_deref()
-            .and_then(|c| Path::new(c).file_name())
-            .map(|f| f.to_string_lossy().into_owned())
-            .filter(|f| !f.is_empty())
-            .unwrap_or_else(|| "Claude".to_string())
     }
 
-    fn clear_marks(&mut self) {
+    /// Why the last turn failed.
+    pub fn reason(&self) -> Reason {
+        watchdog::reason(self.error.as_deref())
+    }
+
+    /// An unseen failure from a server error.
+    pub fn server_error(&self) -> bool {
+        self.failed_at.is_some() && self.reason() == Reason::Server
+    }
+
+    /// Clears `done` and `failed` with its reason.
+    pub fn clear_marks(&mut self) {
         self.done_at = None;
         self.failed_at = None;
+        self.error = None;
     }
 
     fn set_hook_status(&mut self, st: Status, now: i64) {
@@ -111,14 +146,15 @@ impl Session {
         self.updated_at = self.updated_at.max(now);
     }
 
-    /// 0 waiting, 1 unseen failed, 2 unseen done, 3 busy, 4 idle.
+    /// 0 waiting, 1 stuck, 2 unseen failed, 3 unseen done, 4 busy, 5 idle.
     pub fn category(&self) -> u8 {
         match self.status() {
             Status::Waiting => 0,
-            _ if self.failed_at.is_some() => 1,
-            _ if self.done_at.is_some() => 2,
-            Status::Busy => 3,
-            Status::Idle => 4,
+            Status::Busy if self.watch.stuck => 1,
+            _ if self.failed_at.is_some() => 2,
+            _ if self.done_at.is_some() => 3,
+            Status::Busy => 4,
+            Status::Idle => 5,
         }
     }
 
@@ -126,15 +162,26 @@ impl Session {
     pub fn status_word(&self, t: &Texts) -> &'static str {
         match self.category() {
             0 => t.needs_you,
-            1 => t.failed,
-            2 => t.done,
-            3 => t.status_busy,
+            1 => t.stuck,
+            2 => self.reason().word(t),
+            3 => t.done,
+            4 => t.status_busy,
             _ => t.status_idle,
         }
     }
 
     fn needs_attention(&self) -> bool {
-        self.category() <= 2
+        self.category() <= 3
+    }
+
+    /// The failed bubble's text: the reason, and for a usage limit the reset time
+    /// when it is known and still ahead.
+    fn failed_text(&self, t: &Texts, now: i64) -> String {
+        let reset = self.report.limit_reset.filter(|r| r.saturating_mul(1000) > now);
+        match (self.reason(), reset) {
+            (Reason::Limit, Some(r)) => format!("{}, {} {}", t.limit, t.resets, watchdog::local_time(r, now)),
+            (reason, _) => reason.word(t).to_string(),
+        }
     }
 }
 
@@ -251,6 +298,56 @@ impl RegistryReader {
         self.files = files;
         out
     }
+}
+
+/// What a hook event does to its session.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Effect {
+    Start,
+    Prompt,
+    Work,
+    Wait,
+    ToolFailed,
+    Done,
+    Fail,
+    Idle,
+    End,
+}
+
+/// Claude Code hook events. Others are ignored.
+fn claude_effect(event: &str, hook: &Value) -> Option<Effect> {
+    let notification = hook.get("notification_type").and_then(Value::as_str);
+    Some(match event {
+        "SessionStart" => Effect::Start,
+        "UserPromptSubmit" => Effect::Prompt,
+        "PermissionRequest" => Effect::Wait,
+        "Notification"
+            if matches!(notification, Some("permission_prompt" | "elicitation_dialog" | "agent_needs_input")) =>
+        {
+            Effect::Wait
+        }
+        "PostToolUseFailure" => Effect::ToolFailed,
+        "Stop" => Effect::Done,
+        "StopFailure" => Effect::Fail,
+        "SessionEnd" => Effect::End,
+        _ => return None,
+    })
+}
+
+/// Codex hook events. Codex has no `StopFailure`: a failed model request counts.
+fn codex_effect(event: &str, hook: &Value) -> Option<Effect> {
+    let failed = hook.get("status").and_then(Value::as_str) == Some("failed");
+    Some(match event {
+        "SessionStart" => Effect::Start,
+        "UserPromptSubmit" => Effect::Prompt,
+        "PostModelRequest" if failed => Effect::Fail,
+        "PreToolUse" | "PostToolUse" | "PostModelRequest" => Effect::Work,
+        "PermissionRequest" => Effect::Wait,
+        "Stop" => Effect::Done,
+        "Interrupt" => Effect::Idle,
+        "SessionEnd" => Effect::End,
+        _ => return None,
+    })
 }
 
 /// One-shot animations triggered by hook events.
@@ -372,67 +469,103 @@ impl Sessions {
         });
     }
 
-    /// Applies one hook event (the JSON Claude Code gives a hook on stdin).
+    /// Applies one hook event: the fields `emit.sh` posts from Claude Code, or
+    /// the ones `codex-hook.sh` posts from Codex with `"agent":"codex"`.
     pub fn apply_hook(&mut self, hook: &Value, now: i64) -> Option<OneShot> {
         let event = hook.get("hook_event_name")?.as_str()?;
         let id = hook.get("session_id")?.as_str().filter(|s| valid_hook_id(s))?;
         if self.ignored.contains(id) {
             return None;
         }
-        let cwd = str_field(hook, "cwd").filter(|c| c.len() <= MAX_CWD_BYTES);
-        if event == "SessionEnd" {
-            self.map.remove(id);
+        let agent = match hook.get("agent").and_then(Value::as_str) {
+            Some("codex") => Agent::Codex,
+            _ => Agent::Claude,
+        };
+        let effect = match agent {
+            Agent::Claude => claude_effect(event, hook),
+            Agent::Codex => codex_effect(event, hook),
+        }?;
+        // An event never changes a session of the other agent.
+        if self.map.get(id).is_some_and(|s| s.agent != agent) {
             return None;
         }
-        if event == "PostToolUseFailure" {
-            if let Some(s) = self.map.get_mut(id) {
-                s.last_hook_at = now;
+        match effect {
+            Effect::End => {
+                self.map.remove(id);
+                return None;
             }
-            return Some(OneShot::Failed);
+            Effect::ToolFailed => {
+                if let Some(s) = self.map.get_mut(id) {
+                    s.last_hook_at = now;
+                }
+                return Some(OneShot::Failed);
+            }
+            _ => {}
         }
-        let notification_wait = event == "Notification"
-            && matches!(
-                hook.get("notification_type").and_then(Value::as_str),
-                Some("permission_prompt" | "elicitation_dialog" | "agent_needs_input")
-            );
-        let known = matches!(event, "SessionStart" | "UserPromptSubmit" | "PermissionRequest" | "Stop" | "StopFailure");
-        if !known && !notification_wait {
-            return None;
-        }
+        let cwd = str_field(hook, "cwd").filter(|c| c.len() <= MAX_CWD_BYTES);
         if !self.map.contains_key(id) {
             self.make_room_for_hook_only();
         }
-        let s = self.map.entry(id.to_string()).or_insert_with(|| Session::new(id, now));
+        let s = self.map.entry(id.to_string()).or_insert_with(|| Session { agent, ..Session::new(id, now) });
         s.last_hook_at = now;
         if s.cwd.is_none() {
             s.cwd = cwd;
         }
-        match event {
-            "SessionStart" => {
+        match effect {
+            Effect::Start => {
                 s.updated_at = s.updated_at.max(now);
                 Some(OneShot::Waving)
             }
-            "UserPromptSubmit" => {
+            Effect::Prompt => {
                 s.set_hook_status(Status::Busy, now);
                 s.clear_marks();
+                watchdog::on_prompt(&mut s.watch, now);
                 Some(OneShot::Jumping)
             }
-            "Stop" => {
+            Effect::Work => {
+                s.set_hook_status(Status::Busy, now);
+                s.clear_marks();
+                None
+            }
+            Effect::Wait => {
+                s.set_hook_status(Status::Waiting, now);
+                None
+            }
+            Effect::Done => {
                 s.set_hook_status(Status::Idle, now);
                 s.done_at = Some(now);
                 None
             }
-            "StopFailure" => {
+            Effect::Fail => {
                 s.set_hook_status(Status::Idle, now);
                 s.failed_at = Some(now);
+                s.error = str_field(hook, "error").filter(|e| watchdog::valid_error(e));
+                let reason = s.reason();
+                watchdog::on_failure(&mut s.watch, reason, now);
                 None
             }
-            _ => {
-                // PermissionRequest or a Notification that waits for the user.
-                s.set_hook_status(Status::Waiting, now);
+            Effect::Idle => {
+                s.set_hook_status(Status::Idle, now);
                 None
             }
+            Effect::End | Effect::ToolFailed => None,
         }
+    }
+
+    /// Stores what a session's mod reported with its `/outbox` poll.
+    pub fn report(&mut self, id: &str, report: ModReport) {
+        if let Some(s) = self.map.get_mut(id) {
+            s.report = report;
+        }
+    }
+
+    pub fn iter_mut(&mut self) -> impl Iterator<Item = &mut Session> {
+        self.map.values_mut()
+    }
+
+    /// Forgets every session of one agent.
+    pub fn forget_agent(&mut self, agent: Agent) {
+        self.map.retain(|_, s| s.agent != agent);
     }
 
     /// Keeps the number of hook-only sessions below `MAX_HOOK_ONLY` before one is added.
@@ -460,23 +593,26 @@ impl Sessions {
         self.map.retain(|_, s| s.in_registry || now - s.last_hook_at <= HOOK_ONLY_TTL_MS);
     }
 
-    /// The user opened this session from the pet.
+    /// The user opened this session from the pet, or sent it the continue
+    /// prompt with a click: no automatic one follows.
     pub fn mark_seen(&mut self, id: &str) {
         if let Some(s) = self.map.get_mut(id) {
             s.clear_marks();
+            s.watch.retry_at = None;
         }
     }
 
-    /// Waiting (oldest first), unseen failed, unseen done, busy (latest first), idle (latest first).
+    /// Waiting and stuck (oldest first), unseen failed, unseen done (newest first),
+    /// busy and idle (latest first).
     pub fn ranked(&self) -> Vec<&Session> {
         let mut v: Vec<&Session> = self.map.values().collect();
         v.sort_by(|a, b| {
             let (ca, cb) = (a.category(), b.category());
             ca.cmp(&cb)
                 .then_with(|| match ca {
-                    0 => a.status_since.cmp(&b.status_since),
-                    1 => b.failed_at.cmp(&a.failed_at),
-                    2 => b.done_at.cmp(&a.done_at),
+                    0 | 1 => a.status_since.cmp(&b.status_since),
+                    2 => b.failed_at.cmp(&a.failed_at),
+                    3 => b.done_at.cmp(&a.done_at),
                     _ => b.updated_at.cmp(&a.updated_at),
                 })
                 .then_with(|| a.session_id.cmp(&b.session_id))
@@ -484,7 +620,7 @@ impl Sessions {
         v
     }
 
-    pub fn aggregate(&self, t: &Texts) -> PetState {
+    pub fn aggregate(&self, t: &Texts, now: i64) -> PetState {
         let ranked = self.ranked();
         let attention = ranked.iter().filter(|s| s.needs_attention()).count();
         let bubble = |text: &str, s: &Session| {
@@ -495,14 +631,18 @@ impl Sessions {
             Some(b)
         };
         if let Some(s) = ranked.iter().find(|s| s.status() == Status::Waiting) {
-            return PetState { state: "waiting", bubble: bubble(t.needs_you, s), token: 0 };
+            let text = if s.watch.reminded == Some(s.status_since) { t.still_waiting } else { t.needs_you };
+            return PetState { state: "waiting", bubble: bubble(text, s), token: 0 };
+        }
+        if let Some(s) = ranked.iter().find(|s| s.category() == 1) {
+            return PetState { state: "stuck", bubble: bubble(t.stuck, s), token: 0 };
         }
         if ranked.iter().any(|s| s.status() == Status::Busy) {
             return PetState { state: "running", bubble: None, token: 0 };
         }
         if let Some(s) = ranked.iter().find(|s| s.failed_at.is_some()) {
             let token = ranked.iter().filter_map(|s| s.failed_at).max().unwrap_or(0);
-            return PetState { state: "failed", bubble: bubble(t.failed, s), token };
+            return PetState { state: "failed", bubble: bubble(&s.failed_text(t, now), s), token };
         }
         if let Some(s) = ranked.iter().find(|s| s.done_at.is_some()) {
             let token = ranked.iter().filter_map(|s| s.done_at).max().unwrap_or(0);
@@ -769,31 +909,31 @@ mod tests {
     #[test]
     fn aggregate_priority_and_bubbles() {
         let mut t = Sessions::default();
-        assert_eq!(t.aggregate(&EN), PetState::default());
+        assert_eq!(t.aggregate(&EN, 0), PetState::default());
 
         let mut idle = reg("a", Some(Status::Idle), 1, None);
         idle.name = Some("claude-pet".into());
         t.apply_registry(vec![idle.clone()], 1);
         t.apply_hook(&hook("Stop", "a"), 5);
-        let s = t.aggregate(&EN);
+        let s = t.aggregate(&EN, 0);
         assert_eq!((s.state, s.bubble.as_deref(), s.token), ("review", Some("Done \u{b7} claude-pet"), 5));
 
         t.apply_hook(&hook("StopFailure", "b"), 6);
-        let s = t.aggregate(&EN);
+        let s = t.aggregate(&EN, 0);
         assert_eq!((s.state, s.bubble.as_deref()), ("failed", Some("Failed \u{b7} proj +1")));
 
         t.apply_registry(vec![idle.clone(), reg("c", Some(Status::Busy), 7, None)], 7);
-        let s = t.aggregate(&EN);
+        let s = t.aggregate(&EN, 0);
         assert_eq!((s.state, s.bubble), ("running", None));
 
         t.apply_hook(&hook("PermissionRequest", "d"), 8);
-        let s = t.aggregate(&EN);
+        let s = t.aggregate(&EN, 0);
         assert_eq!((s.state, s.bubble.as_deref()), ("waiting", Some("Needs you \u{b7} proj +2")));
 
         t.mark_seen("a");
         t.apply_hook(&hook("SessionEnd", "b"), 9);
         t.apply_hook(&hook("SessionEnd", "d"), 9);
-        assert_eq!(t.aggregate(&EN).state, "running");
+        assert_eq!(t.aggregate(&EN, 0).state, "running");
     }
 
     #[test]
@@ -829,7 +969,7 @@ mod tests {
         assert!(t.get("bg").is_none());
         assert_eq!(t.apply_hook(&hook("UserPromptSubmit", "bg"), 2), None);
         assert!(t.get("bg").is_none());
-        assert_eq!(t.aggregate(&EN).state, "idle");
+        assert_eq!(t.aggregate(&EN, 0).state, "idle");
         assert!(!t.any_in_registry());
         t.apply_registry(vec![reg("a", Some(Status::Idle), 1, None)], 3);
         assert!(t.any_in_registry());
@@ -845,5 +985,128 @@ mod tests {
         assert_eq!(s.label(), "claude-pet");
         s.name = Some("My task".into());
         assert_eq!(s.label(), "My task");
+        let mut c = Session { agent: Agent::Codex, ..Session::new("c", 0) };
+        assert_eq!(c.label(), "Codex");
+        c.cwd = Some("/work/web".into());
+        assert_eq!(c.label(), "web (Codex)");
+    }
+
+    fn codex(event: &str, id: &str) -> Value {
+        json!({"hook_event_name": event, "session_id": id, "cwd": "/work/web", "agent": "codex"})
+    }
+
+    #[test]
+    fn codex_events_follow_the_table() {
+        let mut t = Sessions::default();
+        assert_eq!(t.apply_hook(&codex("SessionStart", "c"), 1), Some(OneShot::Waving));
+        let s = t.get("c").unwrap();
+        assert_eq!((s.agent, s.status(), s.in_registry), (Agent::Codex, Status::Idle, false));
+        assert_eq!(t.apply_hook(&codex("UserPromptSubmit", "c"), 2), Some(OneShot::Jumping));
+        assert_eq!(t.get("c").unwrap().status(), Status::Busy);
+        t.apply_hook(&codex("PermissionRequest", "c"), 3);
+        assert_eq!(t.get("c").unwrap().status(), Status::Waiting);
+        for event in ["PreToolUse", "PostToolUse", "PostModelRequest"] {
+            t.apply_hook(&codex("PermissionRequest", "c"), 4);
+            assert_eq!(t.apply_hook(&codex(event, "c"), 5), None);
+            assert_eq!(t.get("c").unwrap().status(), Status::Busy, "{event} means working");
+        }
+        let mut failed = codex("PostModelRequest", "c");
+        failed["status"] = json!("failed");
+        t.apply_hook(&failed, 6);
+        let s = t.get("c").unwrap();
+        assert_eq!((s.status(), s.failed_at, s.reason()), (Status::Idle, Some(6), Reason::Other));
+        // A retry that works clears the failure.
+        t.apply_hook(&codex("PostModelRequest", "c"), 7);
+        assert_eq!(t.get("c").unwrap().failed_at, None);
+        t.apply_hook(&codex("Stop", "c"), 8);
+        let s = t.get("c").unwrap();
+        assert_eq!((s.status(), s.done_at), (Status::Idle, Some(8)));
+        t.apply_hook(&codex("UserPromptSubmit", "c"), 9);
+        t.apply_hook(&codex("Interrupt", "c"), 10);
+        let s = t.get("c").unwrap();
+        assert_eq!((s.status(), s.done_at, s.failed_at), (Status::Idle, None, None));
+        assert_eq!(t.aggregate(&EN, 10).state, "idle");
+        // Events Codex has but the pet does not use.
+        assert_eq!(t.apply_hook(&codex("PreCompact", "c"), 11), None);
+        assert_eq!(t.apply_hook(&codex("StopFailure", "c"), 11), None);
+        assert_eq!(t.get("c").unwrap().failed_at, None);
+        t.apply_hook(&codex("SessionEnd", "c"), 12);
+        assert!(t.get("c").is_none());
+
+        // A Codex event never changes a Claude session, and the other way round.
+        t.apply_hook(&hook("UserPromptSubmit", "s"), 1);
+        t.apply_hook(&codex("Stop", "s"), 2);
+        assert_eq!(t.get("s").unwrap().agent, Agent::Claude);
+        assert_eq!(t.get("s").unwrap().status(), Status::Busy);
+        t.apply_hook(&codex("PermissionRequest", "c2"), 3);
+        t.apply_hook(&hook("SessionEnd", "c2"), 4);
+        assert!(t.get("c2").is_some());
+        let b = t.aggregate(&EN, 4);
+        assert_eq!((b.state, b.bubble.as_deref()), ("waiting", Some("Needs you \u{b7} web (Codex)")));
+        t.forget_agent(Agent::Codex);
+        assert!(t.get("c2").is_none() && t.get("s").is_some());
+    }
+
+    #[test]
+    fn failed_bubbles_name_the_reason() {
+        let bubble = |error: Option<&str>, reset: Option<i64>| {
+            let mut t = Sessions::default();
+            let mut h = hook("StopFailure", "s");
+            if let Some(e) = error {
+                h["error"] = json!(e);
+            }
+            t.apply_hook(&h, 1000);
+            t.report("s", ModReport { limit_reset: reset, ..Default::default() });
+            let st = t.aggregate(&EN, 1000);
+            assert_eq!(st.state, "failed");
+            st.bubble.unwrap()
+        };
+        assert_eq!(bubble(Some("server_error"), None), "Server error \u{b7} proj");
+        assert_eq!(bubble(Some("overloaded"), None), "Server error \u{b7} proj");
+        assert_eq!(bubble(Some("authentication_failed"), None), "Log in again \u{b7} proj");
+        assert_eq!(bubble(Some("billing_error"), None), "Billing \u{b7} proj");
+        assert_eq!(bubble(Some("max_output_tokens"), None), "Failed \u{b7} proj");
+        assert_eq!(bubble(Some("Server Error!"), None), "Failed \u{b7} proj", "a bad value is dropped");
+        assert_eq!(bubble(None, None), "Failed \u{b7} proj");
+        assert_eq!(bubble(Some("rate_limit"), None), "Limit \u{b7} proj");
+        assert_eq!(bubble(Some("rate_limit"), Some(1)), "Limit \u{b7} proj", "the reset is past");
+        let at = 1_700_000_000;
+        let expected = format!("Limit, resets {} \u{b7} proj", watchdog::local_time(at, 1000));
+        assert_eq!(bubble(Some("rate_limit"), Some(at)), expected);
+        // The menu word, and the reason is gone with the mark.
+        let mut t = Sessions::default();
+        let mut h = hook("StopFailure", "s");
+        h["error"] = json!("server_error");
+        t.apply_hook(&h, 1);
+        assert!(t.get("s").unwrap().server_error());
+        assert_eq!(t.get("s").unwrap().status_word(&EN), "Server error");
+        t.mark_seen("s");
+        assert_eq!((t.get("s").unwrap().error.as_deref(), t.get("s").unwrap().server_error()), (None, false));
+    }
+
+    #[test]
+    fn stuck_comes_right_after_waiting() {
+        let mut t = Sessions::default();
+        t.apply_registry(vec![reg("busy", Some(Status::Busy), 1, Some(1))], 1);
+        t.apply_hook(&hook("Stop", "done"), 2);
+        t.apply_hook(&hook("UserPromptSubmit", "stuck"), 3);
+        t.report("stuck", ModReport { activity: Some(3), ..Default::default() });
+        let cfg = watchdog::Config { stuck_ms: Some(1000), auto_continue: false, remind_waiting: true };
+        watchdog::tick(t.iter_mut(), 2000, &cfg, |id| id == "stuck");
+        let st = t.aggregate(&EN, 2000);
+        assert_eq!((st.state, st.bubble.as_deref()), ("stuck", Some("Stuck? \u{b7} proj +1")));
+        assert_eq!(t.ranked()[0].session_id, "stuck", "a click opens it");
+        assert_eq!(t.get("stuck").unwrap().status_word(&EN), "Stuck?");
+        t.apply_hook(&hook("PermissionRequest", "wait"), 2001);
+        assert_eq!(t.aggregate(&EN, 2001).state, "waiting");
+        // The reminder changes the waiting bubble.
+        watchdog::tick(t.iter_mut(), 2001 + watchdog::REMIND_AFTER_MS, &cfg, |_| true);
+        let st = t.aggregate(&EN, 0);
+        assert_eq!(st.bubble.as_deref(), Some("Still waiting \u{b7} proj +2"));
+        // Activity again: no longer stuck.
+        t.apply_hook(&hook("SessionEnd", "wait"), 3000);
+        t.report("stuck", ModReport { activity: Some(2500), ..Default::default() });
+        watchdog::tick(t.iter_mut(), 3000, &cfg, |_| true);
+        assert_eq!(t.aggregate(&EN, 3000).state, "running");
     }
 }
