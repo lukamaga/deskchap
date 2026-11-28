@@ -204,9 +204,20 @@ download_and_install() {
     rm -rf "$lock"
     mkdir "$lock" 2>/dev/null || return 1
   fi
-  trap 'rm -rf "$lock"' EXIT
-  trap 'rm -rf "$lock"; exit 0' HUP INT TERM
+  # The lock and the temporary folder are removed right after the attempt,
+  # not by an EXIT trap: some shells also run that trap when a command
+  # substitution's subshell exits, which would drop the lock too early.
+  tmp=""
+  trap 'rm -rf "$lock" ${tmp:+"$tmp"}; exit 0' HUP INT TERM
+  install_locked
+  rc=$?
+  rm -rf "$lock" ${tmp:+"$tmp"}
+  trap - HUP INT TERM
+  return $rc
+}
 
+# The part of download_and_install that runs while this session holds the lock.
+install_locked() {
   # Another session may have installed the app while this one was on its way
   # to the lock. Then use that one instead of downloading again.
   if find_app; then
@@ -227,8 +238,6 @@ download_and_install() {
   rm -rf "$data"/download.*
   tmp="$data/download.$$"
   mkdir "$tmp" || return 1
-  trap 'rm -rf "$tmp" "$lock"' EXIT
-  trap 'rm -rf "$tmp" "$lock"; exit 0' HUP INT TERM
 
   fetch "$asset" || return 1
   fetch SHA256SUMS || return 1
