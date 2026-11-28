@@ -309,7 +309,9 @@ fn executable() -> Option<fs::Permissions> {
     None
 }
 
-#[cfg(test)]
+// Watching Codex is macOS and Linux only (enable() refuses on Windows), and these
+// tests build Unix paths, so they run on Unix only.
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
 
