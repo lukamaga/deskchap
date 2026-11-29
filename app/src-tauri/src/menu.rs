@@ -188,15 +188,11 @@ fn watchdog_menu<R: Runtime>(app: &AppHandle<R>, w: &Watchdog, t: &Texts) -> tau
     let auto = CheckMenuItem::with_id(app, "auto-continue", t.menu_auto_continue, true, w.auto_continue, none)?;
     let remind = CheckMenuItem::with_id(app, "remind-waiting", t.menu_remind_waiting, true, w.remind_waiting, none)?;
     let codex = CheckMenuItem::with_id(app, "watch-codex", t.menu_watch_codex, true, w.watch_codex, none)?;
-    let mut items: Vec<&dyn IsMenuItem<R>> = vec![&stuck, &auto, &remind];
-    if !cfg!(windows) {
-        items.push(&codex);
-    }
-    Submenu::with_items(app, t.menu_watchdog, true, &items)
+    Submenu::with_items(app, t.menu_watchdog, true, &[&stuck, &auto, &remind, &codex])
 }
 
 /// Who reviews whom, the effort and today's count. Claude reviews Codex only
-/// with Watch Codex sessions, so it is not offered on Windows either.
+/// with Watch Codex sessions.
 fn opinion_menu<R: Runtime>(app: &AppHandle<R>, m: &MenuModel, t: &Texts) -> tauri::Result<Submenu<R>> {
     let none: Option<&str> = None;
     let so = &m.second_opinion;
@@ -233,12 +229,7 @@ fn opinion_menu<R: Runtime>(app: &AppHandle<R>, m: &MenuModel, t: &Texts) -> tau
     let sep = PredefinedMenuItem::separator(app)?;
     let today = format!("{} {}", t.reviews_today, m.reviews_today);
     let count = MenuItem::with_id(app, "reviews-today", today, false, none)?;
-    let mut items: Vec<&dyn IsMenuItem<R>> = vec![&codex];
-    if !cfg!(windows) {
-        items.push(&claude);
-    }
-    items.extend([&effort as &dyn IsMenuItem<R>, &sep, &count]);
-    Submenu::with_items(app, t.menu_second_opinion, true, &items)
+    Submenu::with_items(app, t.menu_second_opinion, true, &[&codex, &claude, &effort, &sep, &count])
 }
 
 #[cfg(test)]

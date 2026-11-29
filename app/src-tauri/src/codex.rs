@@ -1,9 +1,9 @@
 //! Watch Codex sessions: Tamagent's hook script and its groups in Codex's
 //! `hooks.json`.
 //!
-//! `enable` writes `~/.tamagent/codex-hook.sh` and adds one hook group per event
-//! to `~/.codex/hooks.json`, after the groups already there, so their trust keys
-//! stay the same. `CODEX_HOME` is not read: an app started from Finder or at
+//! `enable` writes the hook script (`~/.tamagent/codex-hook.sh`, on Windows
+//! `codex-hook.ps1`) and adds one hook group per event to `~/.codex/hooks.json`,
+//! after the groups already there, so their trust keys stay the same. `CODEX_HOME` is not read: an app started from Finder or at
 //! login does not get the shell's variables, so the folder would depend on how
 //! the app was started. `disable` removes
 //! exactly those groups, recognised by their command. The rest of the file keeps
@@ -21,7 +21,10 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
+#[cfg(not(windows))]
 const SCRIPT: &str = include_str!("../resources/codex-hook.sh");
+#[cfg(windows)]
+const SCRIPT: &str = include_str!("../resources/codex-hook.ps1");
 
 /// The events Tamagent hooks, each with its handler timeout in seconds.
 const EVENTS: [(&str, u32); 9] = [
@@ -51,9 +54,6 @@ pub struct EnableOutcome {
 /// Refuses a file that is not valid JSON or has top-level keys Codex does not
 /// allow, and leaves it as it is.
 pub fn enable(home: &Path) -> Result<EnableOutcome, String> {
-    if cfg!(windows) {
-        return Err("Watching Codex is not supported on Windows yet".into());
-    }
     enable_in(home, &codex_dir(home))
 }
 
@@ -137,16 +137,44 @@ fn is_enabled_in(home: &Path, codex: &Path) -> bool {
 }
 
 fn script_path(home: &Path) -> PathBuf {
-    home.join(".tamagent").join("codex-hook.sh")
+    let name = if cfg!(windows) { "codex-hook.ps1" } else { "codex-hook.sh" };
+    home.join(".tamagent").join(name)
 }
 
-/// The handler's command: the script path, quoted for the shell only when it
-/// needs it.
+/// The handler's command for this system.
 fn hook_command(home: &Path) -> Result<String, String> {
-    let path = script_path(home);
-    let path = path.to_str().ok_or("The home folder path is not valid UTF-8")?;
+    let script = script_path(home);
+    if cfg!(windows) {
+        let root = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
+        windows_command(&script, &root)
+    } else {
+        unix_command(&script)
+    }
+}
+
+/// Codex runs a command with `sh -lc`: the script path, quoted only when it
+/// needs it.
+fn unix_command(script: &Path) -> Result<String, String> {
+    let path = script.to_str().ok_or("The home folder path is not valid UTF-8")?;
     let plain = path.bytes().all(|b| b.is_ascii_alphanumeric() || b"/._-".contains(&b));
     Ok(if plain { path.to_string() } else { format!("'{}'", path.replace('\'', r"'\''")) })
+}
+
+/// On Windows Codex runs a command with `cmd.exe /C`, or with PowerShell when
+/// the user set it as the shell. The command is Windows PowerShell running the
+/// script, written so both read it the same way: the program unquoted (a
+/// quoted first word is a string to PowerShell) and the script in double
+/// quotes. A path with `%` (cmd), `$` or a backquote (PowerShell) would change
+/// in one of them, so it is refused.
+fn windows_command(script: &Path, system_root: &str) -> Result<String, String> {
+    let path = script.to_str().ok_or("The home folder path is not valid UTF-8")?;
+    if path.contains(['%', '$', '`', '"']) {
+        return Err(format!("The path {path} has a %, $, ` or \" in it, which the shell would change"));
+    }
+    let program = format!(r"{system_root}\System32\WindowsPowerShell\v1.0\powershell.exe");
+    let plain = program.bytes().all(|b| b.is_ascii_alphanumeric() || b"\\:._-".contains(&b));
+    let program = if plain { program.as_str() } else { "powershell.exe" };
+    Ok(format!("{program} -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File \"{path}\""))
 }
 
 /// A group is Tamagent's when it has handlers and each runs our command.
@@ -309,9 +337,7 @@ fn executable() -> Option<fs::Permissions> {
     None
 }
 
-// Watching Codex is macOS and Linux only (enable() refuses on Windows), and these
-// tests build Unix paths, so they run on Unix only.
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -375,7 +401,7 @@ mod tests {
         assert!(out.backup.is_none());
         assert!(out.needs_trust);
 
-        let script = home.join(".tamagent/codex-hook.sh");
+        let script = script_path(home);
         assert_eq!(fs::read_to_string(&script).unwrap(), SCRIPT);
         #[cfg(unix)]
         {
@@ -383,7 +409,7 @@ mod tests {
             assert_eq!(fs::metadata(&script).unwrap().permissions().mode() & 0o777, 0o755);
         }
 
-        let command = script.to_str().unwrap();
+        let command = hook_command(home).unwrap();
         let v = hooks_value(home);
         let hooks = v["hooks"].as_object().unwrap();
         assert_eq!(hooks.len(), 9);
@@ -397,7 +423,8 @@ mod tests {
         assert_eq!(v["hooks"]["SessionEnd"][0]["hooks"][0]["timeout"], 1);
         // Handler keys in the contract's order.
         assert!(hooks_text(home).contains(&format!(
-            "\"type\": \"command\",\n            \"command\": \"{command}\",\n            \"async\": true,"
+            "\"type\": \"command\",\n            \"command\": {},\n            \"async\": true,",
+            serde_json::to_string(&command).unwrap()
         )));
         assert!(is_enabled_in(home, &home.join(".codex")));
     }
@@ -421,7 +448,7 @@ mod tests {
         let stop = v["hooks"]["Stop"].as_array().unwrap();
         assert_eq!(stop.len(), 2);
         assert_eq!(stop[0]["hooks"][0]["command"], "notify-me");
-        assert_eq!(stop[1]["hooks"][0]["command"], home.join(".tamagent/codex-hook.sh").to_str().unwrap());
+        assert_eq!(stop[1]["hooks"][0]["command"], hook_command(home).unwrap());
         assert_eq!(v["hooks"]["PreCompact"].as_array().unwrap().len(), 1);
         // Key order kept: the user's keys first, as they were; new events after.
         let at = |s: &str| text.find(s).unwrap();
@@ -532,8 +559,171 @@ mod tests {
 
     #[test]
     fn quotes_a_path_with_spaces() {
-        assert_eq!(hook_command(Path::new("/Users/ann")).unwrap(), "/Users/ann/.tamagent/codex-hook.sh");
-        assert_eq!(hook_command(Path::new("/Users/a b'c")).unwrap(), r"'/Users/a b'\''c/.tamagent/codex-hook.sh'");
+        let sh = |p: &str| unix_command(Path::new(p)).unwrap();
+        assert_eq!(sh("/Users/ann/.tamagent/codex-hook.sh"), "/Users/ann/.tamagent/codex-hook.sh");
+        assert_eq!(sh("/Users/a b'c/.tamagent/codex-hook.sh"), r"'/Users/a b'\''c/.tamagent/codex-hook.sh'");
+
+        let ps = r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File";
+        let win = |p: &str, root: &str| windows_command(Path::new(p), root);
+        assert_eq!(
+            win(r"C:\Users\Ann Lee\.tamagent\codex-hook.ps1", r"C:\Windows").unwrap(),
+            format!(r#"{ps} "C:\Users\Ann Lee\.tamagent\codex-hook.ps1""#)
+        );
+        // A system folder that needs quotes: PowerShell from PATH instead.
+        assert!(win(r"C:\Users\ann\.tamagent\codex-hook.ps1", r"D:\My Windows")
+            .unwrap()
+            .starts_with("powershell.exe -NoLogo "));
+        for bad in ["100%", "a$b", "a`b"] {
+            let err = win(&format!(r"C:\Users\{bad}\.tamagent\codex-hook.ps1"), r"C:\Windows").unwrap_err();
+            assert!(err.contains("the shell would change"), "{err}");
+        }
+    }
+
+    /// Runs Tamagent's hook command the way Codex does (`cmd.exe /C` with the
+    /// command in quotes on Windows, a shell elsewhere) with `input` on stdin
+    /// and `url` as the app. Returns the HTTP request the server got, if any,
+    /// and how long the hook took.
+    fn run_hook(home: &Path, input: &[u8], url: &str, server: Option<std::net::TcpListener>) -> (Option<String>, u128) {
+        use std::io::{Read, Write};
+        use std::process::{Command, Stdio};
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::sync::Arc;
+        use std::time::{Duration, Instant};
+
+        let done = Arc::new(AtomicBool::new(false));
+        let stop = done.clone();
+        let server = server.map(|listener| {
+            listener.set_nonblocking(true).unwrap();
+            std::thread::spawn(move || {
+                let deadline = Instant::now() + Duration::from_secs(60);
+                let mut stream = loop {
+                    match listener.accept() {
+                        Ok((s, _)) => break s,
+                        Err(_) if stop.load(Ordering::SeqCst) || Instant::now() > deadline => return None,
+                        Err(_) => std::thread::sleep(Duration::from_millis(10)),
+                    }
+                };
+                stream.set_nonblocking(false).unwrap();
+                stream.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
+                let mut got = Vec::new();
+                let mut chunk = [0u8; 65536];
+                loop {
+                    let n = stream.read(&mut chunk).unwrap_or(0);
+                    if n == 0 {
+                        break;
+                    }
+                    got.extend_from_slice(&chunk[..n]);
+                    let Some(end) = got.windows(4).position(|w| w == b"\r\n\r\n") else { continue };
+                    let head = String::from_utf8_lossy(&got[..end]).to_lowercase();
+                    let len = head
+                        .lines()
+                        .find_map(|l| l.strip_prefix("content-length:"))
+                        .and_then(|v| v.trim().parse::<usize>().ok())
+                        .unwrap_or(0);
+                    if got.len() >= end + 4 + len {
+                        break;
+                    }
+                }
+                let _ = stream.write_all(b"HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n");
+                Some(String::from_utf8(got).unwrap())
+            })
+        });
+
+        let command = hook_command(home).unwrap();
+        let mut shell = if cfg!(windows) { Command::new("cmd.exe") } else { Command::new("/bin/sh") };
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            shell.arg("/C").raw_arg(format!("\"{command}\""));
+        }
+        #[cfg(not(windows))]
+        shell.arg("-c").arg(&command);
+        let started = Instant::now();
+        let mut child = shell
+            .env("TAMAGENT_URL", url)
+            .env("HOME", home)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child.stdin.take().unwrap().write_all(input).unwrap();
+        let out = child.wait_with_output().unwrap();
+        let took = started.elapsed().as_millis();
+        done.store(true, Ordering::SeqCst);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(out.status.success(), "exit {:?}, stderr {stderr}", out.status);
+        assert!(out.stdout.is_empty(), "stdout {:?}, stderr {stderr}", String::from_utf8_lossy(&out.stdout));
+        (server.and_then(|s| s.join().unwrap()), took)
+    }
+
+    /// The body of a request, after checking its headers.
+    fn body_of(request: &str) -> &str {
+        let (head, body) = request.split_once("\r\n\r\n").unwrap();
+        let head = head.to_lowercase();
+        assert!(head.starts_with("post /hook http/1.1\r\n"), "{head}");
+        assert!(head.contains("\r\nx-tamagent-token: tokcx"), "{head}");
+        assert!(head.contains("\r\ncontent-type: application/json"), "{head}");
+        assert!(!head.contains("\r\norigin:"), "{head}");
+        body
+    }
+
+    #[test]
+    fn the_hook_posts_only_the_fields_as_codex_runs_it() {
+        let t = tmp("run hook");
+        let home = &t.0;
+        enable_in(home, &home.join(".codex")).unwrap();
+        fs::write(home.join(".tamagent/hook-header"), "X-Tamagent-Token: tokcx\n").unwrap();
+        let post = |input: &[u8]| {
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let url = format!("http://{}", listener.local_addr().unwrap());
+            let (request, _) = run_hook(home, input, &url, Some(listener));
+            body_of(&request.expect("the hook posted nothing")).to_string()
+        };
+
+        let body = post(br#"{"session_id":"c1","transcript_path":null,"cwd":"/w/p","hook_event_name":"SessionStart","model":"gpt-5","source":"startup"}"#);
+        assert_eq!(body, r#"{"hook_event_name":"SessionStart","session_id":"c1","cwd":"/w/p","agent":"codex"}"#);
+
+        let body = post(br#"{"session_id":"c2","transcript_path":"/t","cwd":"/w","hook_event_name":"PostModelRequest","model":"m","turn_id":"t1","status":"failed","error":"stream disconnected","attempt_number":1,"token_usage":null}"#);
+        assert_eq!(
+            body,
+            r#"{"hook_event_name":"PostModelRequest","session_id":"c2","cwd":"/w","status":"failed","agent":"codex"}"#
+        );
+
+        let body = post(br#"{"session_id":"c3","transcript_path":"/t","cwd":"/w","hook_event_name":"PreToolUse","model":"m","turn_id":"t1","tool_name":"update_plan","tool_input":{"plan":[{"step":"a","status":"completed"}],"cwd":"/nested","session_id":"nested"}}"#);
+        assert_eq!(body, r#"{"hook_event_name":"PreToolUse","session_id":"c3","cwd":"/w","agent":"codex"}"#);
+
+        // Pretty, large, with escapes and text in other scripts: the prompt is
+        // dropped and the cwd arrives byte for byte.
+        let cwd = "C:\\w\\caf\u{e9} \u{4e16} \"q\" \\b";
+        let input = serde_json::to_string_pretty(&serde_json::json!({
+            "session_id": "c4",
+            "transcript_path": "/t/x.jsonl",
+            "cwd": cwd,
+            "hook_event_name": "UserPromptSubmit",
+            "model": "m",
+            "prompt": format!("secret \"status\": \"failed\" {}", "x".repeat(300_000)),
+        }))
+        .unwrap();
+        let body = post(input.as_bytes());
+        let want = format!(
+            r#"{{"hook_event_name":"UserPromptSubmit","session_id":"c4","cwd":{},"agent":"codex"}}"#,
+            serde_json::to_string(cwd).unwrap()
+        );
+        assert_eq!(body, want);
+        assert_eq!(serde_json::from_str::<Value>(&body).unwrap()["cwd"], cwd);
+
+        assert_eq!(post(b""), r#"{"agent":"codex"}"#);
+
+        // The app is not running: silent, exit 0, soon.
+        let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+        let (_, took) = run_hook(
+            home,
+            br#"{"hook_event_name":"Stop","session_id":"c5"}"#,
+            &format!("http://127.0.0.1:{port}"),
+            None,
+        );
+        assert!(took < 15_000, "took {took} ms");
     }
 
     #[cfg(unix)]

@@ -310,13 +310,13 @@ The reset time comes from the mod: with every `/outbox` poll it sends `limit_res
 
 **Waiting reminder** (on by default). When a session has been `waiting` for 10 minutes (registry `status` and `statusUpdatedAt`, or the hook event for a session known only from hooks), the pet waves once and the bubble says `Still waiting · <label>` for the rest of that wait. Once per wait.
 
-**Watch Codex sessions** (off by default, macOS only). Turning it on asks first, because it changes Codex's own configuration:
+**Watch Codex sessions** (off by default). Turning it on asks first, because it changes Codex's own configuration:
 
-1. The app writes `~/.tamagent/codex-hook.sh`. It reads the hook input on stdin and posts only `hook_event_name`, `session_id`, `cwd`, `status` and `"agent":"codex"` to `/hook` with the token, always exits 0, and never forwards prompts, tool input or messages.
-2. It adds one hook group per event to `~/.codex/hooks.json` (created when missing; `CODEX_HOME` is not read, because an app started from Finder or at login does not get the shell's variables), after any groups already there, so their trust keys stay the same: `SessionStart`, `UserPromptSubmit`, `PreToolUse`, `PermissionRequest`, `PostToolUse`, `PostModelRequest`, `Stop`, `Interrupt` and `SessionEnd`, each `{"type":"command","command":"<home>/.tamagent/codex-hook.sh","async":true,"timeout":5}` (`timeout` 1 for `Interrupt` and `SessionEnd`). Before each change, the file as it is, when there is one, is copied to `hooks.json.tamagent-backup`, replacing an older copy. Its groups are recognised by the command path.
+1. The app writes `~/.tamagent/codex-hook.sh`, on Windows `~/.tamagent/codex-hook.ps1`. It reads the hook input on stdin and posts only `hook_event_name`, `session_id`, `cwd`, `status` and `"agent":"codex"` to `/hook` with the token, always exits 0, and never forwards prompts, tool input or messages. The PowerShell script does the same as the `sh` one: it reads stdin as UTF-8 bytes, copies the same fields as written, and posts with `HttpWebRequest` (no proxy, 2 second timeout) and the token from `hook-header` next to it.
+2. It adds one hook group per event to `~/.codex/hooks.json` (created when missing; `CODEX_HOME` is not read, because an app started from Finder or at login does not get the shell's variables), after any groups already there, so their trust keys stay the same: `SessionStart`, `UserPromptSubmit`, `PreToolUse`, `PermissionRequest`, `PostToolUse`, `PostModelRequest`, `Stop`, `Interrupt` and `SessionEnd`, each `{"type":"command","command":"<home>/.tamagent/codex-hook.sh","async":true,"timeout":5}` (`timeout` 1 for `Interrupt` and `SessionEnd`). On Windows Codex runs a command with `cmd.exe /C`, or with PowerShell when that is set as its shell, so the command is `<SystemRoot>\System32\WindowsPowerShell\v1.0\powershell.exe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "<home>\.tamagent\codex-hook.ps1"`, which both read the same way (`powershell.exe` from PATH when the system folder would need quotes). A home folder with `%`, `$` or a backquote in its path is refused, because one of the two shells would change it. Before each change, the file as it is, when there is one, is copied to `hooks.json.tamagent-backup`, replacing an older copy. Its groups are recognised by the command path.
 3. Codex runs new hooks only after you trust them: the app says so, in the CLI with `/hooks`, in the app under Settings > Hooks. Tamagent never writes `trusted_hash` and never edits `config.toml`.
 
-The question and any error are native dialogs (`dialog.rs`, with `rfd`), shown off the main thread. After a change that needs trust, a second dialog names the hooks file, the backup made by this change and how to trust the hooks. On Windows the menu item is hidden. The hooks file is the truth for this setting: on start the app sets it to whether Tamagent's groups are in it.
+The question and any error are native dialogs (`dialog.rs`, with `rfd`), shown off the main thread. After a change that needs trust, a second dialog names the hooks file, the backup made by this change and how to trust the hooks. The hooks file is the truth for this setting: on start the app sets it to whether Tamagent's groups are in it.
 
 Turning it off removes exactly those groups and forgets the Codex sessions. Codex events are taken whenever they arrive. Codex sessions show next to Claude sessions with ` (Codex)` after the folder name. `UserPromptSubmit`, `PreToolUse`, `PostToolUse` and `PostModelRequest` mean working, `PermissionRequest` waiting, `Stop` done, `PostModelRequest` with `status` `failed` failed, `Interrupt` idle, `SessionEnd` gone. A click opens `codex://threads/<session_id>`.
 
@@ -327,7 +327,7 @@ Claude and Codex review each other's work. Off by default; everything is in the 
 | Setting | Values | Default |
 |---|---|---|
 | Codex reviews Claude | Off, Ask, Auto | Off |
-| Claude reviews Codex | Off, Ask, Auto (needs Watch Codex sessions; not on Windows) | Off |
+| Claude reviews Codex | Off, Ask, Auto (needs Watch Codex sessions) | Off |
 | Review effort | Low, Medium, High, Max | Medium |
 
 The first time each direction is turned on, a dialog (`dialog.rs`) explains that the reviewer receives the diff of each finished task and that the review uses your own plan (ChatGPT for Codex, Claude for Claude). The direction is turned on only when you agree; `codexConfirmed` and `claudeConfirmed` remember the answer, and a direction never agreed to is read as Off. Without Watch Codex sessions the Claude reviews Codex items are disabled. The menu shows how many reviews ran today (`Reviews today: N`, disabled).
@@ -384,8 +384,8 @@ Right-click on the pet and the tray (menu bar) icon show the same native menu (`
 | Pet | Submenu: every pet found, check mark on the current one |
 | Size | Submenu: Tiny 64, Small 96, Medium 120, Large 176, Huge 240, then **Custom size...**, which carries the check mark and the value when the size is not a preset |
 | Show | Submenu: With Claude, Always |
-| Watchdog | Submenu: **Stuck alert** (Off, 3 min, 5 min, 10 min), then the checkboxes **Auto-continue after server errors**, **Remind when waiting** and **Watch Codex sessions** (not on Windows). See [Watchdog](#watchdog) |
-| Second opinion | Submenu: **Codex reviews Claude** and **Claude reviews Codex** (not on Windows), each Off, Ask, Auto; **Review effort** (Low, Medium, High, Max); a disabled **Reviews today: N**. See [Second opinion](#second-opinion) |
+| Watchdog | Submenu: **Stuck alert** (Off, 3 min, 5 min, 10 min), then the checkboxes **Auto-continue after server errors**, **Remind when waiting** and **Watch Codex sessions**. See [Watchdog](#watchdog) |
+| Second opinion | Submenu: **Codex reviews Claude** and **Claude reviews Codex**, each Off, Ask, Auto; **Review effort** (Low, Medium, High, Max); a disabled **Reviews today: N**. See [Second opinion](#second-opinion) |
 | Launch at login | Checkbox |
 | Hide for now | Hides the pet; while hidden the item reads "Show pet". A second launch of the app, or on macOS a reopen (opening it again from Spotlight, Finder or Launchpad), also shows it again |
 | Quit Tamagent | Quits |
