@@ -94,10 +94,28 @@ pub fn new_session_url(text: &str) -> Option<String> {
     (url.len() <= MAX_NEW_SESSION_URL && text.encode_utf16().count() <= MAX_NEW_SESSION_TEXT).then_some(url)
 }
 
+/// A new, empty Code session in the Claude desktop app, in `folder` when given.
+pub fn empty_session_url(folder: Option<&str>) -> String {
+    match folder {
+        Some(f) => format!("claude://code/new?folder={}", url_encode(f)),
+        None => "claude://code/new".into(),
+    }
+}
+
+/// Opens a new, empty Code session in the Claude desktop app. The text then
+/// comes through the new session's mod, so it is sent, not only filled in.
+pub fn open_empty_session(folder: Option<&str>) -> Result<(), String> {
+    open_claude_link(&empty_session_url(folder))
+}
+
 /// Opens a new Code session in the Claude desktop app with `text` filled in.
 /// Fails when the app is not installed or the text is too long for a link.
 pub fn open_new_session(text: &str) -> Result<(), String> {
     let url = new_session_url(text).ok_or("the text is too long for a link")?;
+    open_claude_link(&url)
+}
+
+fn open_claude_link(url: &str) -> Result<(), String> {
     #[cfg(target_os = "macos")]
     open_claude_app()?;
     // Without a handler Windows asks which app should open the link.
@@ -105,7 +123,7 @@ pub fn open_new_session(text: &str) -> Result<(), String> {
     if !win::has_url_handler("claude") {
         return Err("the Claude app is not installed".into());
     }
-    open_url(&url)
+    open_url(url)
 }
 
 /// `/Applications/iTerm.app/Contents/MacOS/iTerm2` gives `/Applications/iTerm.app`.
@@ -451,6 +469,8 @@ mod tests {
         assert_eq!(new_session_url("héllo?").as_deref(), Some("claude://code/new?q=h%C3%A9llo%3F"));
         assert!(new_session_url(&"a".repeat(MAX_NEW_SESSION_TEXT)).is_some());
         assert!(new_session_url(&"a".repeat(MAX_NEW_SESSION_TEXT + 1)).is_none(), "the app would cut it");
+        assert_eq!(empty_session_url(None), "claude://code/new");
+        assert_eq!(empty_session_url(Some("/Users/a b/app")), "claude://code/new?folder=%2FUsers%2Fa%20b%2Fapp");
         assert!(new_session_url(&"é".repeat(3000)).is_none(), "the link would be too long");
     }
 

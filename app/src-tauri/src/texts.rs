@@ -32,6 +32,10 @@ pub struct Texts {
     pub paste_in: &'static str,
     /// The compose window's target for a new session.
     pub new_session: &'static str,
+    /// Bubble while a new session opens for a task.
+    pub starting_session: &'static str,
+    /// Bubble after a quick command opened an app or a site.
+    pub opened: &'static str,
     pub message_empty: &'static str,
     pub message_too_long: &'static str,
     /// Failed bubbles by the `StopFailure` error: "Limit, resets 15:00 · label".
@@ -127,6 +131,8 @@ pub const EN: Texts = Texts {
     copied: "Copied",
     paste_in: "paste in",
     new_session: "New session",
+    starting_session: "Starting a new session",
+    opened: "Opened",
     message_empty: "Write a message first",
     message_too_long: "Too long: 20000 characters at most",
     limit: "Limit",

@@ -20,6 +20,7 @@ mod opinion;
 mod outbox;
 mod pets;
 mod proc;
+mod quick;
 mod review;
 mod reviewer;
 mod server;
@@ -795,10 +796,21 @@ impl server::Backend for HttpBackend {
     }
 
     fn outbox(&self, session: &str, report: watchdog::ModReport) -> Value {
-        let shared = core(&self.0);
-        let mut c = shared.lock();
-        c.sessions.report(session, report);
-        json!(c.outbox.poll(session, now_ms()))
+        let (messages, fresh_label) = {
+            let shared = core(&self.0);
+            let mut c = shared.lock();
+            c.sessions.report(session, report);
+            let s = c.sessions.get(session);
+            let cwd = s.and_then(|s| s.cwd.clone());
+            let label = s.map(|s| s.label()).unwrap_or_else(|| "Claude".into());
+            let (messages, fresh) = c.outbox.poll_in(session, cwd.as_deref(), now_ms());
+            (messages, fresh.then_some(label))
+        };
+        // The task held for a new session went to this one.
+        if let Some(label) = fresh_label {
+            compose::show_note(&self.0, format!("{} \u{b7} {label}", texts::get().sent));
+        }
+        json!(messages)
     }
 }
 

@@ -5,7 +5,7 @@
 //! the same way as this panel.
 
 use crate::geometry::{self, Rect, BAR_SPACE};
-use crate::{core, dictation, focus, now_ms, opinion, outbox, refresh, reviewer, sessions, texts, PET_WINDOW};
+use crate::{core, dictation, focus, now_ms, opinion, outbox, quick, refresh, reviewer, sessions, texts, PET_WINDOW};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::sync::{Mutex, MutexGuard};
@@ -266,17 +266,12 @@ pub async fn compose_send(app: AppHandle, target: String, text: String) -> Resul
         outbox::TextError::Empty => t.message_empty.to_string(),
         outbox::TextError::TooLong => t.message_too_long.to_string(),
     })?;
-    if target == NEW_TARGET {
-        match focus::open_new_session(&text) {
-            // The Claude app takes the keyboard; do not give it back to the app before.
-            Ok(()) => front::forget(),
-            Err(e) => {
-                eprintln!("tamagent: cannot open a new session: {e}");
-                copy(&text)?;
-                show_note(&app, t.copied.to_string());
-            }
-        }
+    if let Some(done) = quick::run(&text) {
+        show_note(&app, format!("{} \u{b7} {done}", t.opened));
         return Ok(());
+    }
+    if target == NEW_TARGET {
+        return send_to_new_session(&app, text);
     }
     if target == ASK_CODEX_TARGET {
         return opinion::ask(&app, text);
@@ -285,6 +280,51 @@ pub async fn compose_send(app: AppHandle, target: String, text: String) -> Resul
         return Err(format!("unknown target {target:?}"));
     }
     deliver(&app, &target, text, false)
+}
+
+/// Starts a new Code session for `text`. Where mods run (one polled lately) the
+/// session opens empty and its mod fetches the text, so it is sent at once;
+/// otherwise the text is filled in and you press Enter. A held text nobody took
+/// in time goes to the clipboard.
+fn send_to_new_session(app: &AppHandle, text: String) -> Result<(), String> {
+    let t = texts::get();
+    let now = now_ms();
+    let (use_mod, folder, known) = {
+        let shared = core(app);
+        let c = shared.lock();
+        let ranked = c.sessions.ranked();
+        let folder = ranked.first().and_then(|s| s.cwd.clone());
+        let known = ranked.iter().map(|s| s.session_id.clone()).collect::<Vec<_>>();
+        (c.outbox.mods_seen(now), folder, known)
+    };
+    let opened = if use_mod {
+        focus::open_empty_session(folder.as_deref()).map(|()| {
+            let id = core(app).lock().outbox.hold_for_new(text.clone(), folder, known, now);
+            let handle = app.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(outbox::NEW_SESSION_TTL_MS as u64 + 500));
+                let left = core(&handle).lock().outbox.take_expired_new(id, now_ms());
+                if let Some(text) = left {
+                    if copy(&text).is_ok() {
+                        show_note(&handle, texts::get().copied.to_string());
+                    }
+                }
+            });
+            show_note(app, t.starting_session.to_string());
+        })
+    } else {
+        focus::open_new_session(&text)
+    };
+    match opened {
+        // The Claude app takes the keyboard; do not give it back to the app before.
+        Ok(()) => front::forget(),
+        Err(e) => {
+            eprintln!("tamagent: cannot open a new session: {e}");
+            copy(&text)?;
+            show_note(app, t.copied.to_string());
+        }
+    }
+    Ok(())
 }
 
 /// Sends `text` to a session as a prompt: through its mod when it polls, else

@@ -9,16 +9,16 @@
   <img alt="Tauri 2" src="https://img.shields.io/badge/Tauri-2-24C8DB?logo=tauri&logoColor=white">
   <img alt="Rust 1.90 or later" src="https://img.shields.io/badge/Rust-1.90%2B-B7410E?logo=rust&logoColor=white">
   <a href="https://github.com/lukamaga/tamagent/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/lukamaga/tamagent/actions/workflows/ci.yml/badge.svg"></a>
-  <a href="docs/pets.md"><img alt="Codex pet format v1 and v2" src="https://img.shields.io/badge/Codex%20pet%20format-v1%20%7C%20v2-F4A261"></a>
 </p>
 
 <p align="center">
-  <b>A small pet that lives on your desktop and shows what Claude Code is doing.</b><br>
-  It waves when a session starts, works while Claude works and asks for you when Claude needs a decision.<br>
-  Click it and the right session opens: in the Claude app, in VS Code or in your terminal.
+  <b>A small pet that lives on your desktop and works with Claude Code.</b><br>
+  It shows what your sessions are doing, opens the one that needs you and takes tasks by text or voice.<br>
+  Optional extras: a watchdog for stuck or failed sessions, and Claude and Codex reviewing each other's work.
 </p>
 
 <p align="center">
+  <a href="#what-it-can-do">What it can do</a> ·
   <a href="#quick-start">Quick start</a> ·
   <a href="#how-it-works">How it works</a> ·
   <a href="#settings">Settings</a> ·
@@ -40,19 +40,50 @@ Tamagent is a desktop pet for Claude Code on macOS and Windows. It sits on top o
 
 It has two parts. A Claude Code plugin sends hook events to the app and installs the app on first use. The app, built with Tauri 2, combines those events with the session list that Claude Code keeps in `~/.claude/sessions` and draws the pet.
 
-Pets use the Codex pet format. Five pets ship with Tamagent, all drawn for this project and released under CC0: Tama (the default), Pip, Puff, Byte and Smoky. Pets you make with Create pet in Codex show up in Tamagent without any extra step.
+Five pets ship with Tamagent, all drawn for this project and released under CC0: Tama (the default), Pip, Puff, Byte and Smoky. You can add your own; pets made with Create pet in Codex work too.
 
-## Highlights
+## What it can do
+
+**Watches Claude Code**
 
 | | |
 |---|---|
-| **Every session counts** | Terminal sessions, the Claude desktop app and the VS Code extension. The app reads Claude Code's session registry once a second and takes hook events as they happen. |
-| **One pet, the most urgent state** | With several sessions, the pet shows the one that matters most: waiting for you, then working, then failed, then done. The bubble names the session and adds `+N` when other sessions also need attention. |
+| **Every session** | Terminal sessions, the Claude desktop app and the VS Code extension. The app reads Claude Code's session registry once a second and takes hook events as they happen. |
+| **The most urgent state** | With several sessions, the pet shows the one that matters most: waiting for you, then stuck, then failed, then working, then done. The bubble names the session and adds `+N` when other sessions also need attention. |
 | **Click to jump** | A click opens the session that needs you: a `claude://` link for the desktop app, a `vscode://` link for VS Code, the terminal window for a CLI session. |
-| **Write or speak** | Hover the pet for Write, Speak and Menu. Type or dictate a prompt and send it to any session, or start a new one. |
-| **Codex pets** | Any Codex pet works, version 1 or 2. Version 2 pets follow the cursor with their eyes in 16 directions. |
-| **Stays out of the way** | Transparent, always on top, not in the Dock or taskbar. The pet never takes focus; only the compose window does, when you open it. Clicks next to the pet go to the window underneath. By default it shows only while Claude runs. |
-| **Acts only when you ask** | The hooks are async, so Claude Code never waits for the pet and never reads its output. The pet cannot approve a tool. Text reaches a session only when you send it from the compose window. |
+
+**Takes tasks**
+
+| | |
+|---|---|
+| **Write or speak** | Hover the pet for a pencil and a waveform. Type or dictate, and the text goes to the session you pick as your own prompt. Dictation is the system's own and free. |
+| **New session, sent for you** | Pick **New session** and the pet opens a new Claude session and sends the task there itself. Claude can then use its own tools, such as the terminal, computer use or a Gmail connector. It still asks before it sends mail or acts for you. |
+| **Quick commands** | `open Telegram`, `atidaryk Spotify`, or the same in Russian, opens the app or site at once, with no model and no tokens. Nicknames and case endings work. Anything else goes to Claude. |
+
+**Looks after your sessions** ([Watchdog](#watchdog))
+
+| | |
+|---|---|
+| **Clear errors** | `Limit, resets 15:00`, `Server error`, `Log in again` or `Billing` instead of a plain "Failed". |
+| **Stuck?** | Tells you when a session has been working with nothing happening for a few minutes. |
+| **Still waiting** | Waves when Claude has waited for your answer for 10 minutes. |
+| **Auto-continue** (off by default) | Sends "Continue where you stopped." after a server error, at most twice in a row. |
+| **Watch Codex** (off by default) | Shows Codex sessions next to Claude sessions; a click opens the Codex thread. |
+
+**Second opinion** (off by default, [details](#second-opinion))
+
+| | |
+|---|---|
+| **Claude and Codex check each other** | When a task finishes, the other agent reviews just that change and lists every problem it finds, by severity. One click sends the findings back to the author. You choose the review effort, from Low to Max. |
+
+**Pets, light and private**
+
+| | |
+|---|---|
+| **Five pets and your own** | Tama, Pip, Puff, Byte and Smoky are built in. Add your own, including pets made with Create pet in Codex. Version 2 pets follow the cursor with their eyes. |
+| **Stays out of the way** | Transparent, always on top, not in the Dock or taskbar, never takes focus. Drag it anywhere; it remembers the spot. By default it shows only while Claude runs. |
+| **Light** | About 1 percent of one CPU core and about 70 MB of memory while it idles. |
+| **Acts only when you ask** | The hooks are async, so Claude Code never waits for the pet. The pet cannot approve a tool. It sends text only when you write to it, or when you turned on auto-continue or Second opinion Auto. |
 | **Local only** | The app listens on `127.0.0.1`, takes events only with its token and refuses requests from web pages. The hooks send a few fields, never your prompts. No telemetry, no accounts. |
 | **Installs itself** | On the first session start the plugin downloads the app for your system from GitHub Releases, checks its SHA-256 and starts it. |
 
@@ -154,7 +185,7 @@ The menu, the bubble and the size window are in English.
 
 ## Write and speak to Claude
 
-Hover the pet and a small dark pill shows under it, like the Codex pet:
+Hover the pet and a small dark pill shows under it:
 
 | Button | What it does |
 |---|---|
@@ -169,9 +200,22 @@ The compose panel is one line that grows to four. The round chip on its left sho
 |---|---|
 | A session with Claude Code 2.1.287 or later (the Claude desktop app has it) | The plugin's hooks module fetches it from the app once a second and submits it. The bubble shows `Sent · my-app`. |
 | A session with an older Claude Code | The app copies the text to the clipboard and opens the session. The bubble shows `Copied · paste in my-app`; paste it there. |
-| **New session** | A new Code session opens in the Claude desktop app with the text filled in; press Enter there. Without the desktop app, or when the text is too long for a link, it goes to the clipboard (`Copied`). |
+| **New session** | The pet opens a new Code session in the Claude desktop app, in the folder of the top session, and sends the text there itself through the new session's hooks module (`Starting a new session`, then `Sent`). The Claude app may ask you to confirm the folder. With an older Claude Code the text is filled in for you to send; without the desktop app, or when nothing picks it up within 90 seconds, it goes to the clipboard (`Copied`). |
 
 Dictation is part of the system and free. On macOS, if Dictation is off, macOS offers to turn it on; the switch is in **System Settings** > **Keyboard** > **Dictation**.
+
+### Quick commands
+
+Some things the pet does itself, at once and with no tokens. Start the text with "open" in English (`open`, `launch`, `start`, `run`), Lithuanian (`atidaryk`, `paleisk`, `įjunk`) or Russian, then the name:
+
+| You write or say | What happens |
+|---|---|
+| `open Telegram`, `atidaryk Telegramą` | Telegram opens. Case endings and Cyrillic spelling are fine. |
+| `open spotik`, `open vs code` | Nicknames work: Spotify, Visual Studio Code. |
+| `open github.com` | The site opens in your browser. |
+| `open the latest report and send it to Ivan` | Not a quick command: it goes to Claude as usual. |
+
+The pet opens an app only when exactly one installed app fits. When it is not sure, the text goes to Claude.
 
 ## Pets
 
@@ -293,7 +337,7 @@ To report a vulnerability, see [SECURITY.md](SECURITY.md).
 
    ```sh
    curl http://127.0.0.1:47823/health
-   # {"name":"tamagent","version":"0.3.0"}
+   # {"name":"tamagent","version":"0.4.0"}
    ```
 
    No answer: start a new Claude Code session, or start Tamagent by hand.
@@ -419,7 +463,7 @@ To report a bug or propose a change, see [CONTRIBUTING.md](CONTRIBUTING.md).
 
 - **Windows needs Git Bash.** Claude Code runs hooks with Git Bash on Windows. Without Git for Windows, the hooks do nothing and give no error, and the pet never changes.
 - **The Windows window.** On Windows the pet can show in Alt+Tab, and it stays on one virtual desktop.
-- **Windows is not tested on real hardware.** Version 0.1 builds for Windows, but nobody has run it on a Windows machine yet. Expect problems there, and please report them.
+- **Windows is not tested on a real PC.** The Windows build starts and passes the smoke test on GitHub's Windows machines, but nobody has used it on a Windows PC yet. Expect rough edges there, and please report them.
 - **The desktop app link may change.** `claude://code/continue` is not documented by Anthropic. A Claude update may change or remove it, and then a click may open Claude without the session.
 - **Not notarized.** The macOS builds are signed ad hoc and not notarized, and the Windows builds are not signed. A copy you download in a browser shows a Gatekeeper or SmartScreen warning; [Install the app by hand](#install-the-app-by-hand) shows how to open it.
 - **Displays of different scale.** With such a setup, the pet can come back on another display after a restart.
@@ -442,4 +486,4 @@ Tamagent is an independent project. It is not made, endorsed or supported by Ant
 
 ## License
 
-The code is under the [MIT License](LICENSE). The Tama artwork is under [CC0 1.0](pets/tama/LICENSE.md). Third-party components and credits are listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+The code is under the [MIT License](LICENSE). The pet artwork (Tama, Pip, Puff, Byte and Smoky) is under CC0 1.0, see each pet's `LICENSE.md` in [`pets/`](pets). Third-party components and credits are listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
