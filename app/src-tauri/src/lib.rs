@@ -801,9 +801,13 @@ impl server::Backend for HttpBackend {
             let mut c = shared.lock();
             c.sessions.report(session, report);
             let s = c.sessions.get(session);
-            let cwd = s.and_then(|s| s.cwd.clone());
+            let poller = outbox::Poller {
+                cwd: s.and_then(|s| s.cwd.clone()),
+                desktop: s.and_then(|s| s.entrypoint.as_deref()).map(focus::desktop_hosted),
+                started_at: s.and_then(|s| s.started_at),
+            };
             let label = s.map(|s| s.label()).unwrap_or_else(|| "Claude".into());
-            let (messages, fresh) = c.outbox.poll_in(session, cwd.as_deref(), now_ms());
+            let (messages, fresh) = c.outbox.poll_in(session, &poller, now_ms());
             (messages, fresh.then_some(label))
         };
         // The task held for a new session went to this one.
@@ -904,8 +908,14 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     if let Ok(enabled) = app.autolaunch().is_enabled() {
         loaded.launch_at_login = enabled;
     }
-    // And Codex's hooks file for "Watch Codex sessions".
+    // And Codex's hooks file for "Watch Codex sessions". A hook script from an
+    // older version is replaced by this one's.
     loaded.watchdog.watch_codex = codex::is_enabled(&home);
+    if loaded.watchdog.watch_codex {
+        if let Err(e) = codex::update_script(&home) {
+            eprintln!("deskchap: {e}");
+        }
+    }
     let mut pet_roots = vec![(home.join(".deskchap/pets"), "deskchap"), (home.join(".codex/pets"), "codex")];
     if let Ok(res) = app.path().resource_dir() {
         pet_roots.push((res.join("pets"), "bundled"));
@@ -987,10 +997,10 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     }
     tray.build(app)?;
 
+    // A busy port is tried again in the background until it is free.
     let port = server::port_from_env();
-    if let Err(e) = server::start(port, Arc::new(HttpBackend(handle.clone())), Some(&home.join(".deskchap"))) {
-        eprintln!("deskchap: cannot listen on 127.0.0.1:{port}: {e}");
-    }
+    let backend = Arc::new(HttpBackend(handle.clone()));
+    server::start_retrying(port, backend, Some(home.join(".deskchap")), server::RETRY_EVERY);
 
     let registry = registry_dir(&home);
     let a = handle.clone();

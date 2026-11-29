@@ -64,6 +64,8 @@ pub struct Session {
     pub name: Option<String>,
     pub entrypoint: Option<String>,
     pub host_session_id: Option<String>,
+    /// The registry's `startedAt`, ms since epoch.
+    pub started_at: Option<i64>,
     pub registry_status: Option<Status>,
     pub hook_status: Option<Status>,
     /// When the effective status last changed (ms since epoch).
@@ -457,6 +459,7 @@ impl Sessions {
             s.name = e.name.or(s.name.take());
             s.entrypoint = e.entrypoint.or(s.entrypoint.take());
             s.host_session_id = e.host_session_id.or(s.host_session_id.take());
+            s.started_at = e.started_at.or(s.started_at);
             s.registry_status = e.status;
             if let Some(u) = e.updated_at {
                 s.updated_at = s.updated_at.max(u);

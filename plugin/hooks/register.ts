@@ -7,9 +7,17 @@
 // something, whether a tool call is running, and when work can go on after a
 // used-up rate limit. Needs Claude Code 2.1.287 or later. Older versions ignore this file
 // and still run the command hooks; the app then falls back to the clipboard.
+//
+// The texts come from the app: what you write or dictate in the compose window,
+// the watchdog's "Continue where you stopped.", and review findings, which the
+// app wraps as untrusted notes from an automated review. In the app's own review
+// runs DESKCHAP_OFF is set, and this module reads no file and sends nothing.
 import type { EngineInterface, Register, SessionRateLimit, Timer } from 'claude-code'
 
 const DEFAULT_URL = 'http://127.0.0.1:47823'
+// Only the app on this machine gets the token: with a DESKCHAP_URL that is not
+// http on 127.0.0.1, localhost or [::1] with a port, there is no polling.
+const LOCAL_URL = /^http:\/\/(127\.0\.0\.1|localhost|\[::1\]):[0-9]+$/
 const POLL_MS = 1000
 // A poll still open after this many ticks no longer holds up the next one.
 const STALE_TICKS = 10
@@ -27,10 +35,15 @@ export const register: Register = on => {
   on('session.start', async ($, e, next) => {
     const result = await next(e)
     try {
-      // Same rule as emit.sh: `claude -p` and Agent SDK runs are not pet sessions.
-      if (!((await $.env.get('CLAUDE_CODE_ENTRYPOINT')) ?? '').startsWith('sdk')) {
-        timer?.cancel()
-        timer = await startPolling($)
+      // Same rules as emit.sh: nothing in the app's review runs, and `claude -p`
+      // and Agent SDK runs are not pet sessions.
+      const off = (await $.env.get('DESKCHAP_OFF')) ?? ''
+      if (off === '' && !((await $.env.get('CLAUDE_CODE_ENTRYPOINT')) ?? '').startsWith('sdk')) {
+        const base = ((await $.env.get('DESKCHAP_URL')) || DEFAULT_URL).replace(/\/+$/, '')
+        if (LOCAL_URL.test(base)) {
+          timer?.cancel()
+          timer = await startPolling($, base)
+        }
       }
     } catch {
       // A Claude Code without one of these calls: no polling, the app uses the clipboard.
@@ -72,8 +85,7 @@ export const register: Register = on => {
   })
 }
 
-async function startPolling($: EngineInterface): Promise<Timer> {
-  const base = ((await $.env.get('DESKCHAP_URL')) || DEFAULT_URL).replace(/\/+$/, '')
+async function startPolling($: EngineInterface, base: string): Promise<Timer> {
   // USERPROFILE is set on Windows only, where the app writes the files there.
   const home = (await $.env.get('USERPROFILE')) || (await $.env.get('HOME'))
   const tokenFile = `${home}/.deskchap/hook-header`
@@ -124,6 +136,8 @@ async function startPolling($: EngineInterface): Promise<Timer> {
       if (typeof text !== 'string' || text === '') continue
       // One after another, so the prompts run in the order they were sent.
       // asUser: the model reads the text as your own words, with no plugin frame.
+      // Review findings carry their own frame from the app, which says they are
+      // untrusted notes to check against the code.
       submitted = submitted
         .then(() => $.prompt.submit({ text, asUser: true }))
         .catch(() => undefined)

@@ -10,11 +10,14 @@
 # runs cases.sh once under each shell it finds (sh, dash, bash). Fake uname,
 # open, cmd, cygpath, sha256sum and curl simulate macOS and Windows (Git Bash)
 # and serve release downloads from local files. Nothing is downloaded, and
-# nothing is written outside a temporary folder.
+# nothing is written outside a temporary folder. Then mod_unit.mjs tests the
+# hooks module, plugin/hooks/register.ts, with a fake engine, when a Node that
+# reads TypeScript is found.
 #
 # Needs python3, curl and tar.
 #   DESKCHAP_TEST_SHELLS="sh bash"  shells to run the cases under
 #   DESKCHAP_TEST_KEEP=1            keep the temporary folder
+#   DESKCHAP_TEST_NODE=/path/node   the Node for mod_unit.mjs (default: node)
 
 set -u
 
@@ -30,7 +33,7 @@ done
 
 # The scripts read these. Drop values from the calling environment, for
 # example when this runs inside a Claude Code session.
-unset DESKCHAP_URL DESKCHAP_APP DESKCHAP_NO_DOWNLOAD DESKCHAP_PORT \
+unset DESKCHAP_URL DESKCHAP_APP DESKCHAP_NO_DOWNLOAD DESKCHAP_PORT DESKCHAP_OFF \
   CLAUDE_PLUGIN_ROOT CLAUDE_PLUGIN_DATA CLAUDE_CODE_ENTRYPOINT CLAUDE_CONFIG_DIR USERPROFILE \
   CLAUDE_PLUGIN_OPTION_PET CLAUDE_PLUGIN_OPTION_SIZE CLAUDE_PLUGIN_OPTION_SHOW \
   LOCALAPPDATA MSYS_NO_PATHCONV MSYS2_ARG_CONV_EXCL FIXTURES FAKE_UNAME FAKE_HEALTH_ON_LAUNCH \
@@ -150,13 +153,35 @@ for name in $shells; do
   fi
 done
 
+# The hooks module needs a Node that reads TypeScript: 22.18 or later as it is,
+# 22.6 or later with --experimental-strip-types. Without one it is skipped.
+groups=$((ran + 1))
+node_bin=${DESKCHAP_TEST_NODE:-node}
+node_flags=""
+if "$node_bin" --no-warnings -e 'process.exit(process.features.typescript ? 0 : 1)' >/dev/null 2>&1; then
+  node_flags="--no-warnings"
+elif "$node_bin" --no-warnings --experimental-strip-types -e '' >/dev/null 2>&1; then
+  node_flags="--no-warnings --experimental-strip-types"
+fi
+echo
+if [ -n "$node_flags" ]; then
+  echo "### hooks module (register.ts) under node $("$node_bin" --version)"
+  groups=$((groups + 1))
+  # $node_flags is unquoted on purpose: it holds one or two flags.
+  if ! "$node_bin" $node_flags "$here/mod_unit.mjs"; then
+    failed=$((failed + 1))
+  fi
+else
+  echo "### hooks module (register.ts): skipped, needs Node 22.6 or later (set DESKCHAP_TEST_NODE)"
+fi
+
 echo
 if [ "$ran" -eq 0 ]; then
   echo "run.sh: none of these shells was found: $shells" >&2
   exit 2
 fi
 if [ "$failed" -ne 0 ]; then
-  echo "FAILED: $failed of $((ran + 1)) groups"
+  echo "FAILED: $failed of $groups groups"
   exit 1
 fi
-echo "all $((ran + 1)) groups passed"
+echo "all $groups groups passed"

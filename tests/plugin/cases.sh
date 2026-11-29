@@ -289,6 +289,87 @@ reset
 out=$(printf '{}' | PATH=/nonexistent "$SH" "$CODEX_HOOK"; echo "rc=$?")
 check "codex hook without curl: silent, rc 0" '[ "$out" = "rc=0" ]'
 
+echo "== DESKCHAP_OFF (the app sets it for its review runs)"
+reset
+touch "$STATE/health_on"
+token_file "$W/home" tokoff
+mkdir -p "$W/home/Applications/Deskchap.app/Contents"
+for script in "$EMIT" "$START" "$CODEX_HOOK"; do
+  name=${script##*/}
+  out=$(printf '{"hook_event_name":"Stop","session_id":"off1","cwd":"/w"}' |
+    env DESKCHAP_OFF=1 HOME="$W/home" DESKCHAP_URL=$URL PATH="$FAKES:$BASEPATH" CLAUDE_PLUGIN_OPTION_SIZE=96 \
+      CLAUDE_PLUGIN_DATA="$W/data" FIXTURES="$W/none" "$SH" "$script"; echo "rc=$?")
+  check "$name with DESKCHAP_OFF=1: silent, rc 0" '[ "$out" = "rc=0" ]'
+done
+check "DESKCHAP_OFF=1: no request reached the app and curl never ran" '[ ! -s "$LOG" ] && [ ! -s "$FAKE_LOG.curl" ]'
+check "DESKCHAP_OFF=1: nothing launched, downloaded or written" '[ ! -s "$FAKE_LOG" ] && [ ! -e "$W/data" ] && [ ! -e "$W/home/.deskchap/install.lock" ]'
+reset
+printf '{"hook_event_name":"Stop","session_id":"off2"}' | env DESKCHAP_OFF= HOME="$W/home" DESKCHAP_URL=$URL "$SH" "$EMIT"
+printf '{"hook_event_name":"Stop","session_id":"off3"}' | env DESKCHAP_OFF= HOME="$W/home" DESKCHAP_URL=$URL "$SH" "$CODEX_HOOK"
+check "an empty DESKCHAP_OFF does not count" '[ "$(count POST /hook)" = 2 ]'
+
+echo "== port 0, where review runs point DESKCHAP_URL for hooks from 1.0.0"
+reset
+token_file "$W/home" tokzero
+t0=$(now_ms)
+out=$(printf '{"hook_event_name":"Stop","session_id":"z1"}' |
+  env HOME="$W/home" DESKCHAP_URL=http://127.0.0.1:0 PATH="$FAKES:$BASEPATH" "$SH" "$EMIT"; echo "rc=$?")
+out2=$(printf '{"hook_event_name":"Stop","session_id":"z2"}' |
+  env HOME="$W/home" DESKCHAP_URL=http://127.0.0.1:0 PATH="$FAKES:$BASEPATH" "$SH" "$CODEX_HOOK"; echo "rc=$?")
+t1=$(now_ms)
+check "emit and codex hook to port 0: silent, rc 0, fail at once (took $((t1 - t0)) ms)" '[ "$out" = "rc=0" ] && [ "$out2" = "rc=0" ] && [ $((t1 - t0)) -lt 3000 ]'
+check "port 0: curl was asked, the app got nothing" 'grep -q "127.0.0.1:0/hook" "$FAKE_LOG.curl" && [ ! -s "$LOG" ]'
+
+echo "== a DESKCHAP_URL that is not loopback gets nothing, the token included"
+reset
+touch "$STATE/health_on"
+token_file "$W/home" tokfar
+mkdir -p "$W/home/Applications/Deskchap.app/Contents"
+app_port=${URL##*:}
+for far in https://attacker.example "http://evil.example:$app_port" "http://127.0.0.1:80@127.0.0.1:$app_port" \
+  "http://127.0.0.1.evil.example:$app_port" "http://127.0.0.1:$app_port/x" http://127.0.0.1; do
+  for script in "$EMIT" "$START" "$CODEX_HOOK"; do
+    name=${script##*/}
+    out=$(printf '{"hook_event_name":"Stop","session_id":"far"}' |
+      env HOME="$W/home" DESKCHAP_URL="$far" PATH="$FAKES:$BASEPATH" CLAUDE_PLUGIN_OPTION_SIZE=96 \
+        CLAUDE_PLUGIN_DATA="$W/data" FIXTURES="$W/none" "$SH" "$script"; echo "rc=$?")
+    check "$name with DESKCHAP_URL=$far: silent, rc 0" '[ "$out" = "rc=0" ]'
+  done
+done
+check "not loopback: no request reached the app and curl never ran" '[ ! -s "$LOG" ] && [ ! -s "$FAKE_LOG.curl" ]'
+check "not loopback: nothing launched, downloaded or written" '[ ! -s "$FAKE_LOG" ] && [ ! -e "$W/data" ]'
+reset
+token_file "$W/home" toknear
+printf '{"hook_event_name":"Stop","session_id":"near"}' | HOME="$W/home" DESKCHAP_URL="http://localhost:$app_port" "$SH" "$EMIT"
+check "http://localhost:<port> is loopback too" '[ "$(count POST /hook)" = 1 ] && [ "$(token POST /hook)" = toknear ]'
+
+echo "== start.sh from 1.0.0 in a review run on Windows finds no app"
+# The app's review runs set these. A start.sh from 1.0.0 does not know
+# DESKCHAP_OFF, so it is left out here: DESKCHAP_APP alone must stop it.
+reset
+FAKE_ROOT="$W/root"
+export FAKE_ROOT
+mkdir -p "$FAKE_ROOT/c/Users/T/AppData/Local/Programs/Deskchap" "$FAKE_ROOT/c/codex"
+printf 'MZ' >"$FAKE_ROOT/c/Users/T/AppData/Local/Programs/Deskchap/Deskchap.exe"
+printf 'MZ' >"$FAKE_ROOT/c/codex/codex.exe"
+out=$(env FAKE_UNAME=MINGW64_NT-10.0-19045 LOCALAPPDATA='C:\Users\T\AppData\Local' DESKCHAP_URL=http://127.0.0.1:0 \
+  DESKCHAP_NO_DOWNLOAD=1 DESKCHAP_APP='C:\codex\codex.exe\deskchap-no-app' PATH="$FAKES:$BASEPATH" \
+  HOME="$FAKE_ROOT/c/Users/T" FIXTURES="$W/none" "$SH" "$START"; echo "rc=$?")
+check "review run: silent, rc 0, nothing launched or downloaded" '[ "$out" = "rc=0" ] && [ ! -s "$FAKE_LOG" ] && ! grep -q releases "$FAKE_LOG.curl"'
+
+echo "== start.sh skips runs without a terminal"
+# A claude -p or SDK run is not shown by the pet, so it needs no app: even an
+# app 1.0.0 review run (port 9, no DESKCHAP_APP) launches nothing.
+reset
+unset FAKE_ROOT
+touch "$STATE/health_on"
+mkdir -p "$W/home/Applications/Deskchap.app"
+for ep in sdk-cli sdk-ts sdk-py; do
+  CLAUDE_CODE_ENTRYPOINT=$ep DESKCHAP_URL="http://127.0.0.1:$app_port" PATH="$FAKES:$BASEPATH" HOME="$W/home" "$SH" "$START"
+done
+check "sdk runs: no request, nothing launched" '[ ! -s "$LOG" ] && [ ! -s "$FAKE_LOG" ]'
+rm -rf "$W/home/Applications/Deskchap.app"
+
 echo "== start.sh, app answers /health"
 reset
 touch "$STATE/health_on"

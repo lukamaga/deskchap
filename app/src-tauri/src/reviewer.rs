@@ -13,9 +13,11 @@ use std::time::Duration;
 pub const TIMEOUT: Duration = Duration::from_secs(15 * 60);
 /// The output is read up to this many bytes.
 const MAX_OUTPUT: usize = 4 * 1024 * 1024;
-/// The hooks of a review run post here, where nothing listens, so the run
-/// itself never shows on the pet.
-const NOWHERE: &str = "http://127.0.0.1:9";
+/// The hooks of a review run see `DESKCHAP_OFF` and send nothing. Copies from
+/// 1.0.0, which do not know it, post here: nothing can listen on port 0, so the
+/// connection fails at once and the token header never leaves the machine's
+/// network stack.
+const NOWHERE: &str = "http://127.0.0.1:0";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tool {
@@ -137,12 +139,14 @@ pub fn codex_args(folder: &Path, effort: Effort, schema: Option<&Path>, out: &Pa
 }
 
 /// `claude -p` in plan mode with only the read-only tools, no MCP servers and
-/// no saved session. The prompt goes on stdin.
+/// no saved session. Only your user settings load, not the reviewed project's
+/// own, and no hooks run. The prompt goes on stdin.
 pub fn claude_args(effort: Effort, schema: &str) -> Vec<OsString> {
     let effort = effort.claude();
     let tools = "Read,Grep,Glob";
     ["-p", "--permission-mode", "plan", "--tools", tools, "--allowedTools", tools, "--strict-mcp-config"]
         .into_iter()
+        .chain(["--setting-sources", "user", "--settings", r#"{"disableAllHooks":true}"#])
         .chain(["--no-session-persistence", "--effort", effort, "--json-schema", schema, "--output-format", "json"])
         .map(OsString::from)
         .collect()
@@ -178,14 +182,22 @@ fn command(program: &Path, folder: &Path) -> Command {
         cmd.env("PATH", p);
     }
     // A Claude Code started inside a session must not think it is nested.
-    cmd.env_remove("CLAUDECODE").env_remove("CLAUDE_CODE_ENTRYPOINT").env("DESKCHAP_URL", NOWHERE);
-    // Deskchap's own plugin runs in a Claude review too. Its start script finds
-    // no app at NOWHERE: it must not download one or reopen the running app,
-    // which would show a hidden pet.
-    cmd.env("DESKCHAP_NO_DOWNLOAD", "1");
-    #[cfg(unix)]
-    cmd.env("DESKCHAP_APP", "/usr/bin/true");
+    cmd.env_remove("CLAUDECODE").env_remove("CLAUDE_CODE_ENTRYPOINT");
+    // Deskchap's own hooks and hooks module, and the Codex hook, do nothing in a
+    // review or an answer: no file reads, no requests. NOWHERE is for copies
+    // that do not know DESKCHAP_OFF.
+    cmd.env("DESKCHAP_OFF", "1").env("DESKCHAP_URL", NOWHERE);
+    // Such an old start script finds no app at NOWHERE: it must not download one
+    // or reopen the running app, which would show a hidden pet. DESKCHAP_APP is
+    // a path inside the CLI's own file, which cannot exist on any system, so the
+    // script finds no app to start and then stops, as DESKCHAP_APP is set.
+    cmd.env("DESKCHAP_NO_DOWNLOAD", "1").env("DESKCHAP_APP", no_app(program));
     cmd
+}
+
+/// A path that cannot exist: a name inside the file `program`.
+fn no_app(program: &Path) -> PathBuf {
+    program.join("deskchap-no-app")
 }
 
 /// Runs a review: Codex with the schema file and the result file, Claude with
@@ -283,6 +295,10 @@ mod tests {
                 "--allowedTools",
                 "Read,Grep,Glob",
                 "--strict-mcp-config",
+                "--setting-sources",
+                "user",
+                "--settings",
+                r#"{"disableAllHooks":true}"#,
                 "--no-session-persistence",
                 "--effort",
                 "high",
@@ -293,6 +309,12 @@ mod tests {
             ]
         );
         assert!(strings(&claude_args(Effort::Max, "{}")).contains(&"max".to_string()));
+        // --bare would skip the OAuth login of your plan.
+        let args = strings(&claude_args(Effort::Low, "{}"));
+        assert!(!args.contains(&"--bare".to_string()));
+        let at = args.iter().position(|a| a == "--settings").unwrap();
+        let settings: serde_json::Value = serde_json::from_str(&args[at + 1]).unwrap();
+        assert_eq!(settings, serde_json::json!({"disableAllHooks": true}));
     }
 
     #[test]
@@ -380,7 +402,7 @@ mod tests {
         std::fs::create_dir_all(&root).unwrap();
         let fake = root.join("codex");
         let script = format!(
-            "#!/bin/sh\nprintf '%s\\n' \"$@\" > '{log}'\ncat > '{log}.in'\necho \"$DESKCHAP_URL $DESKCHAP_APP $DESKCHAP_NO_DOWNLOAD\" > '{log}.url'\n\
+            "#!/bin/sh\nprintf '%s\\n' \"$@\" > '{log}'\ncat > '{log}.in'\necho \"$DESKCHAP_OFF $DESKCHAP_URL $DESKCHAP_APP $DESKCHAP_NO_DOWNLOAD\" > '{log}.url'\n\
              while [ $# -gt 0 ]; do [ \"$1\" = -o ] && out=$2; shift; done\nprintf '{{\"findings\":[]}}' > \"$out\"\n",
             log = root.join("log").display()
         );
@@ -395,7 +417,9 @@ mod tests {
         );
         assert_eq!(std::fs::read_to_string(root.join("log.in")).unwrap(), "the prompt");
         let env = std::fs::read_to_string(root.join("log.url")).unwrap();
-        assert_eq!(env.trim(), format!("{NOWHERE} /usr/bin/true 1"), "hooks go nowhere, the start script stays put");
+        let no_app = fake.join("deskchap-no-app");
+        assert_eq!(env.trim(), format!("1 http://127.0.0.1:0 {} 1", no_app.display()), "hooks are off");
+        assert!(!no_app.exists(), "the start script finds no app");
         // Ask Codex: the same read-only run without a schema; the answer is the -o file.
         assert_eq!(ask(&fake, &root, Effort::Low, "where?").unwrap(), "{\"findings\":[]}");
         let args = std::fs::read_to_string(root.join("log")).unwrap();

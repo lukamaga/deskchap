@@ -1,0 +1,59 @@
+name: Bug report
+description: Something in Deskchap does not work as it should.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for taking the time to report this. For questions, ideas and general feedback, Discussions is the better place.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what the pet showed or did, and what you expected instead.
+    validations:
+      required: true
+  - type: dropdown
+    id: system
+    attributes:
+      label: System
+      options:
+        - macOS
+        - Windows
+    validations:
+      required: true
+  - type: input
+    id: system-version
+    attributes:
+      label: System version
+      placeholder: macOS 15.4, Windows 11 24H2
+  - type: dropdown
+    id: install
+    attributes:
+      label: How you installed Deskchap
+      options:
+        - Claude Code plugin
+        - Downloaded app
+        - Built from source
+    validations:
+      required: true
+  - type: checkboxes
+    id: agents
+    attributes:
+      label: Agents you use with it
+      options:
+        - label: Claude Code in a terminal
+        - label: Claude desktop app
+        - label: Claude Code in VS Code
+        - label: Codex
+  - type: input
+    id: version
+    attributes:
+      label: Deskchap version
+      description: From the release you downloaded, or from `claude plugin list`.
+      placeholder: 1.0.1
+  - type: textarea
+    id: logs
+    attributes:
+      label: Anything else
+      description: Steps to reproduce, a screenshot, or terminal output. Leave out tokens and private paths.

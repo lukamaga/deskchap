@@ -28,9 +28,9 @@ The pet has a compose window: click Write or Speak under the pet, type or dictat
 - When a session starts, it begins to ask the app `GET /outbox?session=<id>` once a second, with the token from `~/.deskchap/hook-header` (`%USERPROFILE%\.deskchap\hook-header` on Windows).
 - The app's reply carries the outbox key from `~/.deskchap/outbox-key`. The module never sends that key and drops a reply without it, so another program on the port cannot add text to a session. After a 401 or a wrong key it reads both files again, since the app writes new ones at each start.
 - Each text the app returns is submitted to the session as your own prompt (`$.prompt.submit` with `asUser`), in order. It starts a turn of its own once the session is idle.
-- Only the compose window can queue text; the app's HTTP server has no way to add any. Errors are ignored quietly, for example while the app is not running.
+- Only the app queues text: what you write or dictate in the compose window, the watchdog's "Continue where you stopped." and, with Second opinion on, a review's findings, which the app frames as untrusted notes from an automated review to check against the code. The app's HTTP server has no way to add any. Errors are ignored quietly, for example while the app is not running.
 - Each poll also reports activity for the pet's watchdog, as query parameters: `activity`, the time of the last `turn.start`, `turn.step` (each piece of a response counts), `tool.call` or `session.append` event (or of the first poll) in epoch milliseconds; `tool`, `1` while a tool call is running, else `0`; and `limit_reset`, when work can go on after a used-up limit: the latest reset in epoch seconds of the rate limits in `$.session.usage()` that are at 100 percent, read at most every 30 seconds and left out when there is none or one of them has no reset time. The app uses them to tell a stuck session from a busy one and to show when a limit resets. The hooks only count events and never change them.
-- Runs whose `CLAUDE_CODE_ENTRYPOINT` starts with `sdk` (`claude -p`, the Agent SDK) do not poll.
+- Runs whose `CLAUDE_CODE_ENTRYPOINT` starts with `sdk` (`claude -p`, the Agent SDK) do not poll, and neither do runs with `DESKCHAP_OFF` set, such as the app's own reviews.
 
 This needs Claude Code 2.1.287 or later, which the Claude desktop app has. Older versions skip the module and run only the command hooks; the app then copies the text to the clipboard and opens the session, so you paste it there.
 
@@ -54,13 +54,14 @@ For development and tests:
 
 | Variable | Meaning |
 |---|---|
-| `DESKCHAP_URL` | base URL of the app instead of `http://127.0.0.1:47823` |
+| `DESKCHAP_URL` | base URL of the app instead of `http://127.0.0.1:47823`: `http://127.0.0.1:<port>`, `http://localhost:<port>` or `http://[::1]:<port>`. With any other value nothing is sent |
 | `DESKCHAP_APP` | full path of the app or exe to launch; nothing is downloaded when it is set |
 | `DESKCHAP_NO_DOWNLOAD` | when set, never download a release |
+| `DESKCHAP_OFF` | when set to a non-empty value, the scripts and the hooks module do nothing: no file reads, no requests. The app sets it for its own review runs |
 
 The download stamp and the install lock are kept in `${CLAUDE_PLUGIN_DATA}`, or in `~/.deskchap` when that is not set. A lock older than an hour counts as stale.
 
-The tests for these scripts live outside the plugin, in `tests/plugin/` at the repository root: `sh tests/plugin/run.sh`.
+The tests for these scripts live outside the plugin, in `tests/plugin/` at the repository root: `sh tests/plugin/run.sh`. With Node 22.6 or later it also tests the hooks module with a fake engine (`tests/plugin/mod_unit.mjs`).
 
 ## Uninstall
 

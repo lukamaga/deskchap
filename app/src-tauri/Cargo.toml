@@ -1,6 +1,6 @@
 [package]
 name = "deskchap"
-version = "1.0.0"
+version = "1.0.1"
 description = "A desktop pet for Claude Code"
 license = "MIT"
 edition = "2021"
@@ -20,7 +20,6 @@ tauri-plugin-autostart = "2"
 tauri-plugin-opener = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["raw_value"] }
-tiny_http = "0.12"
 sysinfo = { version = "0.37", default-features = false, features = ["system"] }
 imagesize = "0.14"
 base64 = "0.22"

@@ -11,8 +11,30 @@
 # Prints nothing and always exits 0. If curl is missing or the app is not
 # running, the event is dropped.
 
+# The app sets DESKCHAP_OFF for its own review runs: no file reads, no
+# requests. The input is still read, so Codex can write all of it.
+if [ -n "${DESKCHAP_OFF:-}" ]; then
+  cat >/dev/null 2>&1
+  exit 0
+fi
+
 base="${DESKCHAP_URL:-http://127.0.0.1:47823}"
 base="${base%/}"
+
+# Only the app on this machine gets the token: with a DESKCHAP_URL that is not
+# http on 127.0.0.1, localhost or [::1] with a port, nothing is sent.
+case "$base" in
+  http://127.0.0.1:*) port="${base#http://127.0.0.1:}" ;;
+  http://localhost:*) port="${base#http://localhost:}" ;;
+  "http://[::1]:"*) port="${base#"http://[::1]:"}" ;;
+  *) port="" ;;
+esac
+case "$port" in
+  '' | *[!0-9]*)
+    cat >/dev/null 2>&1
+    exit 0
+    ;;
+esac
 
 command -v curl >/dev/null 2>&1 || exit 0
 

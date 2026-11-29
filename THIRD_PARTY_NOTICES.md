@@ -20,7 +20,6 @@ Direct dependencies of the app (`app/src-tauri/Cargo.toml`), at the versions in 
 | [tauri-plugin-single-instance](https://github.com/tauri-apps/plugins-workspace) | 2.5.5 | Apache-2.0 OR MIT | one running app |
 | [tauri-plugin-autostart](https://github.com/tauri-apps/plugins-workspace) | 2.7.0 | Apache-2.0 OR MIT | launch at login |
 | [tauri-plugin-opener](https://github.com/tauri-apps/plugins-workspace) | 2.7.3 | Apache-2.0 OR MIT | opening `claude://` and `vscode://` links |
-| [tiny_http](https://github.com/tiny-http/tiny-http) | 0.12.0 | MIT OR Apache-2.0 | the local HTTP server |
 | [sysinfo](https://github.com/GuillaumeGomez/sysinfo) | 0.37.2 | MIT | process list: live sessions, Claude running, parent walk |
 | [imagesize](https://github.com/Roughsketch/imagesize) | 0.14.0 | MIT | sprite sheet size checks |
 | [base64](https://github.com/marshallpierce/rust-base64) | 0.22.1 | MIT OR Apache-2.0 | sprite sheet as a data URL |

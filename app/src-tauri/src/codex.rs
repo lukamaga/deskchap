@@ -72,6 +72,16 @@ pub fn is_enabled(home: &Path) -> bool {
     is_enabled_in(home, &codex_dir(home))
 }
 
+/// Writes the hook script again when it is not the one of this version, so an
+/// update reaches hooks turned on by an older one. Codex trusts the command in
+/// `hooks.json`, which stays the same. Returns true when it wrote the script.
+pub fn update_script(home: &Path) -> Result<bool, String> {
+    if fs::read(script_path(home)).is_ok_and(|now| now == SCRIPT.as_bytes()) {
+        return Ok(false);
+    }
+    write_script(home).map(|()| true)
+}
+
 fn codex_dir(home: &Path) -> PathBuf {
     home.join(".codex")
 }
@@ -593,10 +603,16 @@ mod tests {
     }
 
     /// Runs Deskchap's hook command the way Codex does (`cmd.exe /C` with the
-    /// command in quotes on Windows, a shell elsewhere) with `input` on stdin
-    /// and `url` as the app. Returns the HTTP request the server got, if any,
-    /// and how long the hook took.
-    fn run_hook(home: &Path, input: &[u8], url: &str, server: Option<std::net::TcpListener>) -> (Option<String>, u128) {
+    /// command in quotes on Windows, a shell elsewhere) with `input` on stdin,
+    /// `url` as the app and `env` added. Returns the HTTP request the server
+    /// got, if any, and how long the hook took.
+    fn run_hook(
+        home: &Path,
+        input: &[u8],
+        url: &str,
+        server: Option<std::net::TcpListener>,
+        env: &[(&str, &str)],
+    ) -> (Option<String>, u128) {
         use std::io::{Read, Write};
         use std::process::{Command, Stdio};
         use std::sync::atomic::{AtomicBool, Ordering};
@@ -653,14 +669,17 @@ mod tests {
         shell.arg("-c").arg(&command);
         let started = Instant::now();
         let mut child = shell
+            .env_remove("DESKCHAP_OFF")
             .env("DESKCHAP_URL", url)
             .env("HOME", home)
+            .envs(env.iter().copied())
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()
             .unwrap();
-        child.stdin.take().unwrap().write_all(input).unwrap();
+        // A hook that is off exits without reading its input.
+        let _ = child.stdin.take().unwrap().write_all(input);
         let out = child.wait_with_output().unwrap();
         let took = started.elapsed().as_millis();
         done.store(true, Ordering::SeqCst);
@@ -690,7 +709,7 @@ mod tests {
         let post = |input: &[u8]| {
             let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
             let url = format!("http://{}", listener.local_addr().unwrap());
-            let (request, _) = run_hook(home, input, &url, Some(listener));
+            let (request, _) = run_hook(home, input, &url, Some(listener), &[]);
             body_of(&request.expect("the hook posted nothing")).to_string()
         };
 
@@ -735,8 +754,88 @@ mod tests {
             br#"{"hook_event_name":"Stop","session_id":"c5"}"#,
             &format!("http://127.0.0.1:{port}"),
             None,
+            &[],
         );
         assert!(took < 15_000, "took {took} ms");
+
+        // The app's review runs set DESKCHAP_OFF: no request at all.
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let input = br#"{"hook_event_name":"Stop","session_id":"c6"}"#;
+        let (request, took) = run_hook(home, input, &url, Some(listener), &[("DESKCHAP_OFF", "1")]);
+        assert_eq!(request, None, "DESKCHAP_OFF must send nothing");
+        assert!(took < 15_000, "took {took} ms");
+        // And port 0, where review runs point DESKCHAP_URL for older hooks, fails at once.
+        let (_, took) = run_hook(home, input, "http://127.0.0.1:0", None, &[]);
+        assert!(took < 15_000, "took {took} ms");
+
+        // A DESKCHAP_URL that is not loopback gets nothing, here ones that would
+        // reach the listener through a user name or a path.
+        for form in ["http://127.0.0.1:80@{addr}", "http://{addr}/x"] {
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let url = form.replace("{addr}", &listener.local_addr().unwrap().to_string());
+            let (request, _) = run_hook(home, input, &url, Some(listener), &[]);
+            assert_eq!(request, None, "{url} must get nothing");
+        }
+    }
+
+    /// The hook against the app's own server, with the token it wrote: curl on
+    /// macOS and Linux, HttpWebRequest in PowerShell on Windows.
+    #[test]
+    fn the_hook_reaches_the_real_server() {
+        use std::sync::{Arc, Mutex};
+        #[derive(Default)]
+        struct Hooks(Mutex<Vec<Value>>);
+        impl crate::server::Backend for Hooks {
+            fn hook(&self, event: Value) {
+                self.0.lock().unwrap().push(event);
+            }
+            fn config(&self, _: Value) {}
+            fn state(&self) -> Value {
+                Value::Null
+            }
+            fn outbox(&self, _: &str, _: crate::watchdog::ModReport) -> Value {
+                Value::Array(Vec::new())
+            }
+        }
+        let t = tmp("real server");
+        let home = &t.0;
+        enable_in(home, &home.join(".codex")).unwrap();
+        let hooks = Arc::new(Hooks::default());
+        // The server takes the listener, so no other test can take the port first.
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        crate::server::start_on(listener, hooks.clone(), Some(&home.join(".deskchap"))).unwrap();
+        let input = br#"{"session_id":"c7","transcript_path":"/t","cwd":"/w","hook_event_name":"Stop","model":"m"}"#;
+        run_hook(home, input, &url, None, &[]);
+        run_hook(home, input, &url, None, &[("DESKCHAP_OFF", "1")]);
+        let want = serde_json::json!({"hook_event_name": "Stop", "session_id": "c7", "cwd": "/w", "agent": "codex"});
+        assert_eq!(*hooks.0.lock().unwrap(), [want]);
+    }
+
+    #[test]
+    fn an_older_script_is_replaced() {
+        let t = tmp("update");
+        let home = &t.0;
+        enable_in(home, &home.join(".codex")).unwrap();
+        let before = hooks_text(home);
+        let script = script_path(home);
+        assert!(!update_script(home).unwrap(), "the current script stays as it is");
+        // The script of 1.0.0 had no DESKCHAP_OFF check.
+        fs::write(&script, "#!/bin/sh\ncurl -H @hook-header http://127.0.0.1:47823/hook\n").unwrap();
+        assert!(update_script(home).unwrap());
+        assert_eq!(fs::read_to_string(&script).unwrap(), SCRIPT);
+        assert!(SCRIPT.contains("DESKCHAP_OFF"));
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(fs::metadata(&script).unwrap().permissions().mode() & 0o777, 0o755);
+        }
+        assert!(!update_script(home).unwrap());
+        assert_eq!(hooks_text(home), before, "hooks.json is not touched");
+        // A missing script is written too.
+        fs::remove_file(&script).unwrap();
+        assert!(update_script(home).unwrap() && script.exists());
     }
 
     #[cfg(unix)]

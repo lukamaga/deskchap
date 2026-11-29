@@ -29,17 +29,18 @@ jobs:
       run:
         working-directory: app/src-tauri
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable branch
         with:
+          toolchain: stable
           components: rustfmt, clippy
 
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           workspaces: app/src-tauri
 
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
           node-version: 20
           cache: npm
@@ -68,7 +69,7 @@ jobs:
 
       # Start the real app and check it answers, loads a pet and follows
       # sessions and hook events (tests/app/smoke.py).
-      - uses: actions/setup-python@v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: "3.12"
 
@@ -89,7 +90,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Shell syntax
         run: |
@@ -103,6 +104,12 @@ jobs:
             done
           done
           exit "$status"
+
+      # Node 22 reads TypeScript, so run.sh also tests the hooks module
+      # (tests/plugin/mod_unit.mjs). It is the Node for claude plugin validate too.
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: 22
 
       - name: Plugin tests
         run: sh tests/plugin/run.sh
@@ -167,10 +174,6 @@ jobs:
           EOF
 
       # claude plugin validate works offline and without a login.
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 22
-
       - name: claude plugin validate
         env:
           DISABLE_AUTOUPDATER: "1"

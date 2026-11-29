@@ -11,12 +11,25 @@
 # It does what codex-hook.sh does on macOS and Linux. It prints nothing and
 # always exits 0. If the app is not running, the event is dropped.
 
+# The app sets DESKCHAP_OFF for its own review runs: no file reads, no
+# requests. The input is still read, so Codex can write all of it.
+if ($env:DESKCHAP_OFF) {
+    try { [Console]::OpenStandardInput().CopyTo([System.IO.Stream]::Null) } catch {}
+    exit 0
+}
+
 $ErrorActionPreference = 'Stop'
 # No progress records on stderr.
 $ProgressPreference = 'SilentlyContinue'
 try {
     $base = 'http://127.0.0.1:47823'
     if ($env:DESKCHAP_URL) { $base = $env:DESKCHAP_URL.TrimEnd('/') }
+    # Only the app on this machine gets the token: with a DESKCHAP_URL that is
+    # not http on 127.0.0.1, localhost or [::1] with a port, nothing is sent.
+    if ($base -cnotmatch '\Ahttp://(127\.0\.0\.1|localhost|\[::1\]):[0-9]+\z') {
+        [Console]::OpenStandardInput().CopyTo([System.IO.Stream]::Null)
+        exit 0
+    }
 
     # The input as UTF-8 bytes: through the console code page other text
     # would change.

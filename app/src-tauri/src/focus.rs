@@ -38,7 +38,7 @@ pub fn safe_id(s: &str) -> bool {
 }
 
 /// Entrypoints of sessions that the Claude desktop app runs.
-fn desktop_hosted(entrypoint: &str) -> bool {
+pub fn desktop_hosted(entrypoint: &str) -> bool {
     entrypoint.starts_with("claude-desktop") || entrypoint == "local-agent"
 }
 
