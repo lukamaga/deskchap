@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Second opinion</title>
+    <link rel="stylesheet" href="review.css" />
+    <script src="review.js" defer></script>
+  </head>
+  <body>
+    <section id="panel" aria-labelledby="title">
+      <header>
+        <div class="heading">
+          <h1 id="title"></h1>
+          <p id="sub"></p>
+        </div>
+        <button type="button" id="close" class="icon" aria-label="Close" title="Close">
+          <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M6 6l8 8M14 6l-8 8" /></svg>
+        </button>
+      </header>
+      <ol id="list" hidden></ol>
+      <p id="message" hidden></p>
+      <pre id="answer" hidden></pre>
+      <footer>
+        <output id="note" hidden></output>
+        <button type="button" id="dismiss" class="ghost">Dismiss</button>
+        <button type="button" id="important" class="secondary">Send important</button>
+        <button type="button" id="all" class="primary">Send to Claude</button>
+        <button type="button" id="copy" class="primary" hidden>Copy</button>
+      </footer>
+    </section>
+  </body>
+</html>

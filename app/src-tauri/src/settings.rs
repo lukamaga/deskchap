@@ -1,6 +1,6 @@
 //! `settings.json` in the app config folder and the `/config` merge rule.
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 use std::path::Path;
 
@@ -54,6 +54,73 @@ impl Default for Watchdog {
     }
 }
 
+/// A second opinion direction: off, ask after each task, or review by itself.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Mode {
+    #[default]
+    Off,
+    Ask,
+    Auto,
+}
+
+/// How hard the reviewer thinks.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Effort {
+    Low,
+    #[default]
+    Medium,
+    High,
+    Max,
+}
+
+impl Effort {
+    pub const ALL: [Effort; 4] = [Effort::Low, Effort::Medium, Effort::High, Effort::Max];
+
+    /// Codex's `model_reasoning_effort`.
+    pub fn codex(self) -> &'static str {
+        match self {
+            Effort::Low => "low",
+            Effort::Medium => "medium",
+            Effort::High => "high",
+            Effort::Max => "xhigh",
+        }
+    }
+
+    /// Claude Code's `--effort`.
+    pub fn claude(self) -> &'static str {
+        match self {
+            Effort::Low => "low",
+            Effort::Medium => "medium",
+            Effort::High => "high",
+            Effort::Max => "max",
+        }
+    }
+}
+
+/// A value that does not parse gets its default, so one bad value in a hand
+/// edit does not reset the whole file.
+fn lenient<'de, D: Deserializer<'de>, T: serde::de::DeserializeOwned + Default>(d: D) -> Result<T, D::Error> {
+    Ok(T::deserialize(Value::deserialize(d)?).unwrap_or_default())
+}
+
+/// The Second opinion submenu.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct SecondOpinion {
+    #[serde(deserialize_with = "lenient")]
+    pub codex_reviews_claude: Mode,
+    #[serde(deserialize_with = "lenient")]
+    pub claude_reviews_codex: Mode,
+    #[serde(deserialize_with = "lenient")]
+    pub effort: Effort,
+    /// The user agreed to send diffs to Codex (the privacy dialog).
+    pub codex_confirmed: bool,
+    /// The user agreed to send diffs to Claude.
+    pub claude_confirmed: bool,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Settings {
@@ -65,6 +132,7 @@ pub struct Settings {
     pub launch_at_login: bool,
     pub last_plugin_config: PluginConfig,
     pub watchdog: Watchdog,
+    pub second_opinion: SecondOpinion,
 }
 
 impl Default for Settings {
@@ -77,6 +145,7 @@ impl Default for Settings {
             launch_at_login: false,
             last_plugin_config: PluginConfig::default(),
             watchdog: Watchdog::default(),
+            second_opinion: SecondOpinion::default(),
         }
     }
 }
@@ -90,6 +159,14 @@ impl Settings {
         }
         if !STUCK_MINUTES.contains(&self.watchdog.stuck_minutes) {
             self.watchdog.stuck_minutes = DEFAULT_STUCK_MINUTES;
+        }
+        // A direction the user never agreed to stays off.
+        let so = &mut self.second_opinion;
+        if !so.codex_confirmed {
+            so.codex_reviews_claude = Mode::Off;
+        }
+        if !so.claude_confirmed {
+            so.claude_reviews_codex = Mode::Off;
         }
         self
     }
@@ -215,6 +292,13 @@ mod tests {
             launch_at_login: true,
             last_plugin_config: PluginConfig { size: Some(96), ..Default::default() },
             watchdog: Watchdog { stuck_minutes: 10, auto_continue: true, remind_waiting: false, watch_codex: true },
+            second_opinion: SecondOpinion {
+                codex_reviews_claude: Mode::Auto,
+                claude_reviews_codex: Mode::Ask,
+                effort: Effort::Max,
+                codex_confirmed: true,
+                claude_confirmed: true,
+            },
             ..Default::default()
         };
         save(&path, &s).unwrap();
@@ -223,6 +307,8 @@ mod tests {
         assert!(text.contains("\"launchAtLogin\": true") && text.contains("\"lastPluginConfig\""));
         assert!(text.contains("\"stuckMinutes\": 10") && text.contains("\"autoContinue\": true"));
         assert!(text.contains("\"remindWaiting\": false") && text.contains("\"watchCodex\": true"));
+        assert!(text.contains("\"codexReviewsClaude\": \"auto\"") && text.contains("\"claudeReviewsCodex\": \"ask\""));
+        assert!(text.contains("\"effort\": \"max\"") && text.contains("\"codexConfirmed\": true"));
         // Broken or out-of-range values fall back.
         std::fs::write(&path, r#"{"size": 5000, "show": "sometimes", "pet": "x", "watchdog": {"stuckMinutes": 7}}"#)
             .unwrap();
@@ -234,6 +320,18 @@ mod tests {
         assert_eq!(load(&path).watchdog, Watchdog::default());
         std::fs::write(&path, "{broken").unwrap();
         assert_eq!(load(&path), Settings::default());
+        // Second opinion: a bad value falls back alone, and a direction never agreed to stays off.
+        std::fs::write(
+            &path,
+            r#"{"size": 96, "secondOpinion": {"codexReviewsClaude": "always", "claudeReviewsCodex": "auto",
+                "effort": "high", "codexConfirmed": true}}"#,
+        )
+        .unwrap();
+        let s = load(&path);
+        assert_eq!(s.size, 96);
+        let so = s.second_opinion;
+        assert_eq!((so.codex_reviews_claude, so.claude_reviews_codex, so.effort), (Mode::Off, Mode::Off, Effort::High));
+        assert!(so.codex_confirmed && !so.claude_confirmed);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

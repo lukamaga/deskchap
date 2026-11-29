@@ -64,7 +64,7 @@ The app listens on `127.0.0.1` only (`server.rs`, built on `tiny_http`).
 | `GET /health` | not needed | none | `200 {"name":"tamagent","version":"0.3.0"}` |
 | `POST /hook` | needed | `{"hook_event_name": "StopFailure", "session_id": "...", "cwd": "...", "notification_type": "...", "error": "..."}`: the fields `emit.sh` copies from the hook input, each only when present, `error` only for `StopFailure`. Codex events carry `agent` and `status` too, see [Watchdog](#watchdog) | `204`, empty body; `400` when the body is not JSON |
 | `POST /config` | needed | `{"pet": "tama", "size": 120, "show": "with-claude"}` | `204`; `400` when the body is not JSON |
-| `GET /state` | needed | none | `200` JSON for debugging and tests: `pet` (state, bubble, token), `petId`, `sessions`, `claudeRunning`, `visible`, `hiddenForNow`, `hitRects`, `settings` |
+| `GET /state` | needed | none | `200` JSON for debugging and tests: `pet` (state, bubble, token), `petId`, `sessions` (each with its `review`, see [Second opinion](#second-opinion), and `snapshot`, true while a snapshot waits for the end of the task), `claudeRunning`, `visible`, `hiddenForNow`, `hitRects`, `settings`, `reviewsToday` |
 | `GET /outbox?session=<id>` | needed | none | `200 {"key":"...","messages":[...]}`: the outbox key and the compose messages queued for that session, removed as they are returned (see [Compose and voice](#compose-and-voice)); `400` when `session` is missing or not a valid session id; `503` when the app has no token or no outbox key. Optional `limit_reset`, `activity` and `tool` carry the mod's report (see [Watchdog](#watchdog)); a bad value counts as missing |
 
 **Token.** After the bind succeeds, the app makes a new random token (64 hex digits) and writes the line `X-Tamagent-Token: <token>` to `~/.tamagent/hook-header`, through a temporary file and a rename, with mode 0600 on macOS. On Windows the file is in the user profile folder. `/hook`, `/config`, `/state` and `/outbox` need that header. The plugin scripts send the file with `curl -H @<file>`, so the token never appears on a command line. If the file cannot be written, the app prints `tamagent: cannot write ...` on stderr and does not check the token.
@@ -137,13 +137,13 @@ The pet shows one state for all sessions together, in this priority order:
 | 2 | any session stuck (see [Watchdog](#watchdog)) | state `stuck`, drawn with the `waiting` row (loops) | "Stuck?" |
 | 3 | any session `busy` | `running` (loops) | none |
 | 4 | any unseen `failed` | `failed` (3 loops, then `idle`) | the reason: "Failed", "Server error", "Limit" and others |
-| 5 | any unseen `done` | `review` (3 loops, then `idle`) | "Done" |
+| 5 | any unseen `done`, or a second opinion to see (an idle session) | `review` (3 loops, then `idle`); state `reviewing`, drawn with the `review` row (loops), while a review runs | "Done", or the review's bubble (see [Second opinion](#second-opinion)) |
 | 6 | otherwise | `idle` | none |
 
 - The bubble shows the status text, a middle dot and the label of the top-ranked session in that state, for example `Done · claude-pet`.
 - When more than one session needs attention (waiting, stuck, unseen failed or unseen done), it adds `+N`, where N is the number of the others: `Needs you · api +2`.
 - The bubble stays after the 3 loops of `failed` and `review`, until the mark is cleared.
-- A new `failed` or `done` mark changes the state's `token`, so the 3 loops play again.
+- A new `failed` or `done` mark, or a change of a review's bubble, changes the state's `token`, so the 3 loops play again.
 - All texts are in English, in `texts.rs`.
 
 One-shot animations (`waving`, `jumping`, one `failed` loop) play once on top of the current state and then return to it. While the user drags the pet, it plays `running-right` or `running-left` by direction.
@@ -229,8 +229,8 @@ What the app does in the background. With the pet visible and idle and the curso
 
 ## Click: open the right session
 
-1. Rank sessions: `waiting` first (the one waiting longest first), then stuck (the same way), then unseen `failed` (newest first), then unseen `done` (newest first), then `busy`, then `idle`, each with the latest `updatedAt` first.
-2. Open the top one (`focus.rs`). When it is an unseen server error (see [Watchdog](#watchdog)) and its mod is alive, the pet click and **Open session** send it the continue prompt instead, and the bubble shows `Sent · <label>` for 3 seconds.
+1. Rank sessions: `waiting` first (the one waiting longest first), then stuck (the same way), then unseen `failed` (newest first), then unseen `done` or a second opinion to see (newest first), then `busy`, then `idle`, each with the latest `updatedAt` first.
+2. Open the top one (`focus.rs`). When it is an unseen server error (see [Watchdog](#watchdog)) and its mod is alive, the pet click and **Open session** send it the continue prompt instead, and the bubble shows `Sent · <label>` for 3 seconds. When it asks whether to review, or has a review's findings, the pet click (not **Open session**) starts the review or opens the review window instead (see [Second opinion](#second-opinion)).
 
 | Host | Detected by | How it is opened |
 |---|---|---|
@@ -278,11 +278,11 @@ An error shows as one small line under the field. The window closes after a send
 2. **Fallback**, when the target is no longer in the session table or no mod polled for it in the last 3 seconds (an older Claude Code, a terminal CLI before 2.1.287): the app copies the text to the clipboard, opens the session the way a click does, and shows the bubble `Copied · paste in <label>`.
 3. **New session**: on macOS and Windows with the Claude desktop app, `claude://code/new?q=<text>` opens a new Code session with the text filled in (you press Enter there). Without the desktop app (on macOS `open -b com.anthropic.claudefordesktop` fails, on Windows no `claude:` handler), when the link would be longer than 16000 characters, or when the text is longer than 14336 UTF-16 code units (the Claude app keeps only that many of `q`), it falls back to the clipboard and the bubble `Copied`.
 
-The text is trimmed; an empty text or one longer than 20000 characters is refused and the window shows why. Queued messages expire after 2 minutes. Nothing else can add to the outbox: only the compose window, through a Tauri command, and the watchdog's continue prompt (see [Watchdog](#watchdog)) do, inside the app, so the HTTP server has no way to put text into a session. `GET /outbox` needs the token like `/state`, and answers `{"key":"...","messages":[]}` for an unknown session.
+The text is trimmed; an empty text or one longer than 20000 characters is refused and the window shows why. Queued messages expire after 2 minutes. Nothing else can add to the outbox: only the compose window, through a Tauri command, the watchdog's continue prompt (see [Watchdog](#watchdog)) and a review's findings (see [Second opinion](#second-opinion)) do, inside the app, so the HTTP server has no way to put text into a session. `GET /outbox` needs the token like `/state`, and answers `{"key":"...","messages":[]}` for an unknown session.
 
 After a send the bubble shows `Sent · <label>` for 3 seconds; the `Copied` bubbles also stay 3 seconds. All texts are in `texts.rs`.
 
-Tauri commands: `open_compose(dictate, place)`, `compose_fit(height)`, `compose_targets` (the sessions ranked like a click, each with `id`, `label`, `status` and `kind`: `waiting`, `failed`, `done`, `busy` or `idle`, then `{"id":"new","kind":"new"}`), `compose_send(target, text)` and `start_dictation`.
+Tauri commands: `open_compose(dictate, place)`, `compose_fit(height)`, `compose_targets` (the sessions ranked like a click, each with `id`, `label`, `status` and `kind`: `waiting`, `failed`, `done`, `busy` or `idle`, then `{"id":"ask-codex","kind":"codex"}` when there is a session and the Codex CLI is found, then `{"id":"new","kind":"new"}`), `compose_send(target, text)` and `start_dictation`.
 
 ## Watchdog
 
@@ -318,6 +318,59 @@ The question and any error are native dialogs (`dialog.rs`, with `rfd`), shown o
 
 Turning it off removes exactly those groups and forgets the Codex sessions. Codex events are taken whenever they arrive. Codex sessions show next to Claude sessions with ` (Codex)` after the folder name. `UserPromptSubmit`, `PreToolUse`, `PostToolUse` and `PostModelRequest` mean working, `PermissionRequest` waiting, `Stop` done, `PostModelRequest` with `status` `failed` failed, `Interrupt` idle, `SessionEnd` gone. A click opens `codex://threads/<session_id>`.
 
+## Second opinion
+
+Claude and Codex review each other's work. Off by default; everything is in the **Second opinion** submenu and in `settings.json` (`secondOpinion`). The code is in `review.rs` (rounds, findings, the cache; pure and tested), `snapshot.rs` (git), `reviewer.rs` (the CLIs), `proc.rs` (running a program with a time limit) and `opinion.rs` (the app side and the review window).
+
+| Setting | Values | Default |
+|---|---|---|
+| Codex reviews Claude | Off, Ask, Auto | Off |
+| Claude reviews Codex | Off, Ask, Auto (needs Watch Codex sessions; not on Windows) | Off |
+| Review effort | Low, Medium, High, Max | Medium |
+
+The first time each direction is turned on, a dialog (`dialog.rs`) explains that the reviewer receives the diff of each finished task and that the review uses your own plan (ChatGPT for Codex, Claude for Claude). The direction is turned on only when you agree; `codexConfirmed` and `claudeConfirmed` remember the answer, and a direction never agreed to is read as Off. Without Watch Codex sessions the Claude reviews Codex items are disabled. The menu shows how many reviews ran today (`Reviews today: N`, disabled).
+
+**What is reviewed.** Only the change of one task, never the conversation:
+
+1. When you send a prompt (`UserPromptSubmit`) in a session whose folder is a git work tree, the app records a snapshot: a tree object built with a temporary index (`GIT_INDEX_FILE=<temp> git add -A`, then `git write-tree`). The temporary index starts as a copy of the real one, so unchanged files are not hashed again. Your index, working tree, stash and history are not touched; untracked files that `.gitignore` does not exclude are included, except files over 1 MiB and git repositories inside the folder that are not submodules (`git add` fails on one without a commit). A submodule is only its commit id. git only adds objects to the object store. A folder with more than 5000 untracked files is not reviewed. Git runs only when a `.git` is found in the folder or above it, so a Mac without the developer tools never asks to install them.
+2. When that task finishes (`Stop`, not a failure), the app builds a second tree the same way and takes `git diff <before> <after>` (renames off, no external diff or text conversion, submodules ignored with `--ignore-submodules=all`, so their changes are never sent).
+3. It skips the review when the diff is empty, touches only non-code files (Markdown, text, images, binary files, lock files such as `package-lock.json`, `Cargo.lock`, `yarn.lock`, `pnpm-lock.yaml`, `poetry.lock`), or changes fewer than 3 lines. Only the code files go to the reviewer. Over 3000 changed lines or 512 KiB it keeps the largest code files that fit in both (or the first 3000 changed lines of the largest when even it does not) and says the review is partial. A file with very long lines (minified or generated code) that does not fit is left out; when nothing else fits, only its first lines that fit are sent, and a change whose first line alone is over 512 KiB is not reviewed.
+4. A diff already reviewed in that folder (same SHA-256 of the folder and the diff) is not reviewed again. The last 500 hashes and today's count are kept in memory and in `~/.tamagent/reviews.json`.
+
+Git runs on one worker thread, so a task's second snapshot always follows its first; each git command has a 60 second limit. When a new task starts before the snapshot after the last one is done, the last one is not reviewed.
+
+Only tasks you started count: a prompt the pet sent (compose excluded) does not start a new review round, so findings sent back to the author never cause a second review of the fix. That is one round per task. The pet's own prompts (the continue prompt and findings) are recognised the way the watchdog recognises its automatic prompt: a `UserPromptSubmit` within 60 seconds of queuing one. A continue prompt after a server error keeps the round, so the task is reviewed when it finally stops.
+
+**Codex reviews Claude.** The app runs your own Codex CLI in the session folder: `codex` on PATH, else in the usual folders (`~/.local/bin`, `/opt/homebrew/bin`, `/usr/local/bin`, the npm, bun, Volta and nvm folders), else the copy inside `/Applications/ChatGPT.app`. An app started from Finder gets a short PATH, hence the folders.
+
+```sh
+codex exec -s read-only --ephemeral --skip-git-repo-check -C <folder> \
+  -c model_reasoning_effort="<low|medium|high|xhigh>" \
+  --output-schema <schema.json> -o <result.json> -
+```
+
+with the instructions and the diff on stdin. The schema and the result are in a temporary folder that is removed afterwards. Codex may read the project but not change it. It reports every problem it finds, each with `severity` (`critical`, `important` or `minor`), `file`, `line`, `title`, `why` and `fix`; style nits are not problems. The run times out after 15 minutes, and then the program and its children are stopped. One review runs at a time per session.
+
+**Claude reviews Codex.** With Watch Codex sessions on, the same happens for Codex tasks, run with your own Claude Code (`claude` found the same way, else the newest copy inside the Claude desktop app) in the session folder, with the schema as JSON text and the prompt on stdin:
+
+```sh
+claude -p --permission-mode plan --tools Read,Grep,Glob --allowedTools Read,Grep,Glob \
+  --strict-mcp-config --no-session-persistence --effort <low|medium|high|max> \
+  --json-schema <schema> --output-format json
+```
+
+`--tools` leaves only those three tools, so no setting of yours can allow an edit or a command, `--strict-mcp-config` starts no MCP servers, and the run is not saved as a session. The findings come from `structured_output`, else from `result`.
+
+A review run gets `TAMAGENT_URL` set to an address where nothing listens, so its own hook events never reach the pet, `TAMAGENT_NO_DOWNLOAD` set and, on macOS and Linux, `TAMAGENT_APP` set to `/usr/bin/true`, so the plugin's `start.sh` in a Claude review neither downloads the app nor reopens the running one (a reopen shows a hidden pet), and `CLAUDECODE` and `CLAUDE_CODE_ENTRYPOINT` removed, so Claude Code does not take it for a nested session. The folder of the found CLI goes first on its PATH, for CLIs installed with npm. The result is read leniently: a missing field is empty, an unknown severity is `minor`, a finding without any text is dropped, every finding is kept, sorted by severity (`critical`, `important`, `minor`, in the reviewer's order within each). After a program exits, its output may stay open for 3 seconds (a child it left running); then, on Unix, what is left of its process group is stopped.
+
+**What you see.** While a review runs, the pet plays `review` (state `reviewing`) with the bubble `Codex is reviewing · <label>` (or `Claude is reviewing`). Then `Codex: 3 issues · <label>`, `Codex: 1 issue · <label>`, `Codex: looks good · <label>` or `Codex: review failed · <label>`. A click opens the **review window**, in the same dark style as the compose panel: findings sorted by severity with file and line, and the buttons **Send to Claude** (all findings), **Send important** (critical and important only) and **Dismiss**. Findings go to the author as one prompt through the outbox (the clipboard fallback of the compose window when its mod is not polling); for a Codex author the button reads **Send to Codex**, the text is copied to the clipboard and the Codex thread opens. The prompt starts `Codex reviewed your last change and found these issues. Check each one and fix the real ones:` and lists the findings as `1. [critical] src/a.rs:42 <title>` with `Why:` and `Fix:` lines. It always lists every chosen finding: when it would be longer than 19000 characters, the `Why:` and `Fix:` texts are cut to 400, then 120 characters, and at last left out. In Ask mode the bubble first reads `Review with Codex? · <label>` and a click starts the review; opening that session another way declines it, and so does a click after that direction was turned Off (the click then opens the session). The click also clears the session's `done` mark. Findings stay until Send or Dismiss, until your next prompt in that session, or for 30 minutes, like a `done` mark.
+
+**Auto.** The review starts by itself. For a Claude author whose mod is polling, critical and important findings are sent automatically once per task, with the bubble `Sent · <label>`; minor ones wait in the review window. When you sent a new prompt in that session while the review ran, nothing is sent automatically: the findings wait in the review window. For a Codex author nothing is sent automatically.
+
+**Ask Codex.** The compose panel's target list has **Ask Codex** (when a session is known and the Codex CLI is found): the text goes to `codex exec` (read-only, same effort setting, without a schema) in the folder of the top-ranked session. One question at a time; meanwhile the bubble shows `Asking Codex · <label>` when nothing else is shown. The answer shows in the review window as plain text, with **Copy** and **Close**; the window opens without taking the keyboard.
+
+**Review window.** A borderless, transparent window (label `review`, always on top, focusable), placed like the compose panel: under the pet in the pill's place, or above the pet and its bubble when 460 logical pixels do not fit below. The panel is 380 logical pixels wide and at most 460 high; the list scrolls inside it. It is not closed when it loses focus; Escape, the close button, Dismiss and Send close it. Its capability (`capabilities/review.json`) allows only event listening and closing itself. Tauri commands: `review_get`, `review_fit(height)`, `review_send(important)`, `review_dismiss` and `review_copy`. All text from the reviewer is set as text, never as HTML.
+
 ## Menu
 
 Right-click on the pet and the tray (menu bar) icon show the same native menu (`menu.rs`). On macOS the tray icon is a template image; on Windows it is the app icon. A left click on the tray icon also opens the menu.
@@ -330,6 +383,7 @@ Right-click on the pet and the tray (menu bar) icon show the same native menu (`
 | Size | Submenu: Tiny 64, Small 96, Medium 120, Large 176, Huge 240, then **Custom size...**, which carries the check mark and the value when the size is not a preset |
 | Show | Submenu: With Claude, Always |
 | Watchdog | Submenu: **Stuck alert** (Off, 3 min, 5 min, 10 min), then the checkboxes **Auto-continue after server errors**, **Remind when waiting** and **Watch Codex sessions** (not on Windows). See [Watchdog](#watchdog) |
+| Second opinion | Submenu: **Codex reviews Claude** and **Claude reviews Codex** (not on Windows), each Off, Ask, Auto; **Review effort** (Low, Medium, High, Max); a disabled **Reviews today: N**. See [Second opinion](#second-opinion) |
 | Launch at login | Checkbox |
 | Hide for now | Hides the pet; while hidden the item reads "Show pet". A second launch of the app, or on macOS a reopen (opening it again from Spotlight, Finder or Launchpad), also shows it again |
 | Quit Tamagent | Quits |
@@ -340,7 +394,7 @@ Status words in the Sessions submenu: Needs you, Stuck?, the failure reason (Fai
 
 ## Settings
 
-`settings.json` in the app config folder (`settings.rs`): `pet` (empty means automatic), `size`, `show`, `position`, `launchAtLogin`, `lastPluginConfig`, `watchdog` (`stuckMinutes` 0, 3, 5 or 10, default 5; `autoContinue`, default false; `remindWaiting`, default true; `watchCodex`, default false). It is written through a temporary file. Values a hand edit could break are repaired on load. For `launchAtLogin` the system is the truth: the app asks the autostart plugin (a LaunchAgent on macOS, the Run registry key on Windows) on start. For `watchCodex` it is Codex's hooks file.
+`settings.json` in the app config folder (`settings.rs`): `pet` (empty means automatic), `size`, `show`, `position`, `launchAtLogin`, `lastPluginConfig`, `watchdog` (`stuckMinutes` 0, 3, 5 or 10, default 5; `autoContinue`, default false; `remindWaiting`, default true; `watchCodex`, default false), `secondOpinion` (`codexReviewsClaude` and `claudeReviewsCodex`: `off`, `ask` or `auto`, default `off`; `effort`: `low`, `medium`, `high` or `max`, default `medium`; `codexConfirmed` and `claudeConfirmed`, default false). A `secondOpinion` value that does not parse falls back to its default alone. It is written through a temporary file. Values a hand edit could break are repaired on load. For `launchAtLogin` the system is the truth: the app asks the autostart plugin (a LaunchAgent on macOS, the Run registry key on Windows) on start. For `watchCodex` it is Codex's hooks file.
 
 The plugin settings arrive with `POST /config` on every session start. The app applies a field only when it differs from `lastPluginConfig`, then stores the new `lastPluginConfig`. A change made in `/config` wins once, and a later change from the menu stays until `/config` changes again.
 

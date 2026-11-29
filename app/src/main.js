@@ -41,9 +41,17 @@ const DURATIONS = {
 };
 
 // Base states from Rust and how many loops they play before the pet goes idle.
-const BASE_LOOPS = { idle: Infinity, waiting: Infinity, stuck: Infinity, running: Infinity, failed: 3, review: 3 };
+const BASE_LOOPS = {
+  idle: Infinity,
+  waiting: Infinity,
+  stuck: Infinity,
+  running: Infinity,
+  reviewing: Infinity,
+  failed: 3,
+  review: 3,
+};
 // Base states drawn with another state's row.
-const BASE_ROW = { stuck: "waiting" };
+const BASE_ROW = { stuck: "waiting", reviewing: "review" };
 const LOOK_DEAD_ZONE = 0.6; // times the pet width, around the pet centre
 const LOOK_TIMEOUT_MS = 1200;
 const DRAG_THRESHOLD_PX = 4;

@@ -1,6 +1,6 @@
 //! The native menu shown on right-click and from the tray icon.
 
-use crate::settings::{Watchdog, STUCK_MINUTES};
+use crate::settings::{Effort, Mode, SecondOpinion, Watchdog, STUCK_MINUTES};
 use crate::texts::Texts;
 use tauri::menu::{CheckMenuItem, IsMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::{AppHandle, Runtime};
@@ -20,6 +20,8 @@ pub struct MenuModel {
     pub launch_at_login: bool,
     pub hidden: bool,
     pub watchdog: Watchdog,
+    pub second_opinion: SecondOpinion,
+    pub reviews_today: u32,
 }
 
 /// What a menu item id means.
@@ -37,6 +39,11 @@ pub enum Action {
     ToggleAutoContinue,
     ToggleRemind,
     ToggleCodex,
+    /// Codex reviews Claude.
+    ReviewCodex(Mode),
+    /// Claude reviews Codex.
+    ReviewClaude(Mode),
+    ReviewEffort(Effort),
     Hide,
     ShowPet,
     Quit,
@@ -61,10 +68,28 @@ pub fn parse_id(id: &str) -> Option<Action> {
                 "size" => Action::Size(rest.parse().ok()?),
                 "show" => Action::Show(rest.to_string()),
                 "stuck" => Action::Stuck(rest.parse().ok().filter(|n| STUCK_MINUTES.contains(n))?),
+                "review-codex" => Action::ReviewCodex(parse_mode(rest)?),
+                "review-claude" => Action::ReviewClaude(parse_mode(rest)?),
+                "review-effort" => Action::ReviewEffort(Effort::ALL.into_iter().find(|e| effort_id(*e) == rest)?),
                 _ => return None,
             }
         }
     })
+}
+
+const MODES: [(Mode, &str); 3] = [(Mode::Off, "off"), (Mode::Ask, "ask"), (Mode::Auto, "auto")];
+
+fn parse_mode(id: &str) -> Option<Mode> {
+    MODES.iter().find(|(_, s)| *s == id).map(|(m, _)| *m)
+}
+
+fn effort_id(e: Effort) -> &'static str {
+    match e {
+        Effort::Low => "low",
+        Effort::Medium => "medium",
+        Effort::High => "high",
+        Effort::Max => "max",
+    }
 }
 
 pub fn build<R: Runtime>(app: &AppHandle<R>, m: &MenuModel, t: &Texts) -> tauri::Result<Menu<R>> {
@@ -127,6 +152,7 @@ pub fn build<R: Runtime>(app: &AppHandle<R>, m: &MenuModel, t: &Texts) -> tauri:
     let show = Submenu::with_items(app, t.menu_show, true, &[&with_claude, &always])?;
 
     let watchdog = watchdog_menu(app, &m.watchdog, t)?;
+    let opinion = opinion_menu(app, m, t)?;
 
     let open = MenuItem::with_id(app, "open", t.menu_open, true, none)?;
     let login = CheckMenuItem::with_id(app, "login", t.menu_login, true, m.launch_at_login, none)?;
@@ -142,7 +168,7 @@ pub fn build<R: Runtime>(app: &AppHandle<R>, m: &MenuModel, t: &Texts) -> tauri:
 
     Menu::with_items(
         app,
-        &[&open, &sessions, &sep1, &pets, &sizes, &show, &watchdog, &login, &sep2, &hide, &sep3, &quit],
+        &[&open, &sessions, &sep1, &pets, &sizes, &show, &watchdog, &opinion, &login, &sep2, &hide, &sep3, &quit],
     )
 }
 
@@ -169,6 +195,52 @@ fn watchdog_menu<R: Runtime>(app: &AppHandle<R>, w: &Watchdog, t: &Texts) -> tau
     Submenu::with_items(app, t.menu_watchdog, true, &items)
 }
 
+/// Who reviews whom, the effort and today's count. Claude reviews Codex only
+/// with Watch Codex sessions, so it is not offered on Windows either.
+fn opinion_menu<R: Runtime>(app: &AppHandle<R>, m: &MenuModel, t: &Texts) -> tauri::Result<Submenu<R>> {
+    let none: Option<&str> = None;
+    let so = &m.second_opinion;
+    let names = [t.mode_off, t.mode_ask, t.mode_auto];
+    let modes = |kind: &str, current: Mode, enabled: bool| -> tauri::Result<Vec<CheckMenuItem<R>>> {
+        MODES
+            .iter()
+            .zip(names)
+            .map(|((mode, id), name)| {
+                CheckMenuItem::with_id(app, format!("{kind}:{id}"), name, enabled, current == *mode, none)
+            })
+            .collect()
+    };
+    let submenu = |title: &str, items: &[CheckMenuItem<R>], head: Option<&MenuItem<R>>| {
+        let mut refs: Vec<&dyn IsMenuItem<R>> = head.into_iter().map(|h| h as &dyn IsMenuItem<R>).collect();
+        refs.extend(items.iter().map(|i| i as &dyn IsMenuItem<R>));
+        Submenu::with_items(app, title, true, &refs)
+    };
+    let codex_items = modes("review-codex", so.codex_reviews_claude, true)?;
+    let codex = submenu(t.menu_codex_reviews, &codex_items, None)?;
+    let watch = m.watchdog.watch_codex;
+    let claude_items = modes("review-claude", so.claude_reviews_codex, watch)?;
+    let hint = MenuItem::with_id(app, "review-needs-codex", t.menu_needs_watch_codex, false, none)?;
+    let claude = submenu(t.menu_claude_reviews, &claude_items, (!watch).then_some(&hint))?;
+    let effort_names = [t.effort_low, t.effort_medium, t.effort_high, t.effort_max];
+    let effort_items: Vec<CheckMenuItem<R>> = Effort::ALL
+        .iter()
+        .zip(effort_names)
+        .map(|(e, name)| {
+            CheckMenuItem::with_id(app, format!("review-effort:{}", effort_id(*e)), name, true, so.effort == *e, none)
+        })
+        .collect::<tauri::Result<_>>()?;
+    let effort = submenu(t.menu_review_effort, &effort_items, None)?;
+    let sep = PredefinedMenuItem::separator(app)?;
+    let today = format!("{} {}", t.reviews_today, m.reviews_today);
+    let count = MenuItem::with_id(app, "reviews-today", today, false, none)?;
+    let mut items: Vec<&dyn IsMenuItem<R>> = vec![&codex];
+    if !cfg!(windows) {
+        items.push(&claude);
+    }
+    items.extend([&effort as &dyn IsMenuItem<R>, &sep, &count]);
+    Submenu::with_items(app, t.menu_second_opinion, true, &items)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -189,6 +261,14 @@ mod tests {
         assert_eq!(parse_id("auto-continue"), Some(Action::ToggleAutoContinue));
         assert_eq!(parse_id("remind-waiting"), Some(Action::ToggleRemind));
         assert_eq!(parse_id("watch-codex"), Some(Action::ToggleCodex));
+        assert_eq!(parse_id("review-codex:auto"), Some(Action::ReviewCodex(Mode::Auto)));
+        assert_eq!(parse_id("review-claude:off"), Some(Action::ReviewClaude(Mode::Off)));
+        assert_eq!(parse_id("review-claude:ask"), Some(Action::ReviewClaude(Mode::Ask)));
+        assert_eq!(parse_id("review-effort:max"), Some(Action::ReviewEffort(Effort::Max)));
+        assert_eq!(parse_id("review-effort:low"), Some(Action::ReviewEffort(Effort::Low)));
+        assert_eq!(parse_id("review-codex:sometimes"), None);
+        assert_eq!(parse_id("review-effort:xhigh"), None);
+        assert_eq!(parse_id("reviews-today"), None);
         assert_eq!(parse_id("hide"), Some(Action::Hide));
         assert_eq!(parse_id("show-pet"), Some(Action::ShowPet));
         assert_eq!(parse_id("quit"), Some(Action::Quit));

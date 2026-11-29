@@ -153,12 +153,21 @@ button svg {
   height: 16px;
 }
 
+#target .ask {
+  display: none;
+  width: 18px;
+  height: 18px;
+}
+
 #target.new .letter,
-#target.new .dot {
+#target.new .dot,
+#target.codex .letter,
+#target.codex .dot {
   display: none;
 }
 
-#target.new .plus {
+#target.new .plus,
+#target.codex .ask {
   display: block;
 }
 
@@ -241,7 +250,7 @@ button:active:not(:disabled) {
   display: none;
 }
 
-/* The target list: sessions with their status, then New session. */
+/* The target list: sessions with their status, then Ask Codex and New session. */
 #list {
   max-height: 196px;
   margin: 7px -7px -7px;

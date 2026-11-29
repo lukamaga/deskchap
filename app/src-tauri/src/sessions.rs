@@ -2,6 +2,7 @@
 //! plus the ranking and the aggregate pet state. Everything here is pure and tested;
 //! the thread that reads the registry lives in `lib.rs`.
 
+use crate::review;
 use crate::texts::Texts;
 use crate::watchdog::{self, ModReport, Reason};
 use serde::Serialize;
@@ -84,6 +85,9 @@ pub struct Session {
     pub report: ModReport,
     #[serde(skip)]
     pub watch: watchdog::State,
+    /// The second opinion on this session's last task.
+    #[serde(skip)]
+    pub review: review::State,
 }
 
 impl Session {
@@ -146,16 +150,28 @@ impl Session {
         self.updated_at = self.updated_at.max(now);
     }
 
-    /// 0 waiting, 1 stuck, 2 unseen failed, 3 unseen done, 4 busy, 5 idle.
+    /// 0 waiting, 1 stuck, 2 unseen failed, 3 unseen done or a review to see
+    /// (asking, running or with findings), 4 busy, 5 idle.
     pub fn category(&self) -> u8 {
         match self.status() {
             Status::Waiting => 0,
             Status::Busy if self.watch.stuck => 1,
             _ if self.failed_at.is_some() => 2,
             _ if self.done_at.is_some() => 3,
+            Status::Idle if self.review.view.at().is_some() => 3,
             Status::Busy => 4,
             Status::Idle => 5,
         }
+    }
+
+    /// When the done mark or the review view last changed.
+    fn done_or_review_at(&self) -> Option<i64> {
+        self.done_at.max(self.review.view.at())
+    }
+
+    /// The bubble text for category 3: the review, else "Done".
+    fn done_text(&self, t: &Texts) -> String {
+        self.review.view.bubble(review::reviewer_of(self.agent), t).unwrap_or_else(|| t.done.to_string())
     }
 
     /// The status word the menu and the compose window show.
@@ -371,7 +387,8 @@ impl OneShot {
 /// What the pet shows for all sessions together.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct PetState {
-    /// Animation row: `waiting`, `running`, `failed`, `review` or `idle`.
+    /// `waiting`, `stuck`, `running`, `failed`, `review`, `reviewing` (a second
+    /// opinion runs, drawn with the `review` row) or `idle`.
     pub state: &'static str,
     pub bubble: Option<String>,
     /// Changes when a new `failed` or `done` arrives, so the 3 loops play again.
@@ -399,6 +416,10 @@ pub struct Sessions {
 impl Sessions {
     pub fn get(&self, id: &str) -> Option<&Session> {
         self.map.get(id)
+    }
+
+    pub fn get_mut(&mut self, id: &str) -> Option<&mut Session> {
+        self.map.get_mut(id)
     }
 
     #[cfg(test)]
@@ -589,16 +610,21 @@ impl Sessions {
             if s.failed_at.is_some_and(|t| now - t > MARK_TTL_MS) {
                 s.failed_at = None;
             }
+            review::expire(&mut s.review, now, MARK_TTL_MS);
         }
         self.map.retain(|_, s| s.in_registry || now - s.last_hook_at <= HOOK_ONLY_TTL_MS);
     }
 
     /// The user opened this session from the pet, or sent it the continue
-    /// prompt with a click: no automatic one follows.
+    /// prompt with a click: no automatic one follows, and a question whether to
+    /// review counts as declined.
     pub fn mark_seen(&mut self, id: &str) {
         if let Some(s) = self.map.get_mut(id) {
             s.clear_marks();
             s.watch.retry_at = None;
+            if matches!(s.review.view, review::View::Asking { .. }) {
+                s.review.view = review::View::None;
+            }
         }
     }
 
@@ -612,7 +638,7 @@ impl Sessions {
                 .then_with(|| match ca {
                     0 | 1 => a.status_since.cmp(&b.status_since),
                     2 => b.failed_at.cmp(&a.failed_at),
-                    3 => b.done_at.cmp(&a.done_at),
+                    3 => b.done_or_review_at().cmp(&a.done_or_review_at()),
                     _ => b.updated_at.cmp(&a.updated_at),
                 })
                 .then_with(|| a.session_id.cmp(&b.session_id))
@@ -644,9 +670,11 @@ impl Sessions {
             let token = ranked.iter().filter_map(|s| s.failed_at).max().unwrap_or(0);
             return PetState { state: "failed", bubble: bubble(&s.failed_text(t, now), s), token };
         }
-        if let Some(s) = ranked.iter().find(|s| s.done_at.is_some()) {
-            let token = ranked.iter().filter_map(|s| s.done_at).max().unwrap_or(0);
-            return PetState { state: "review", bubble: bubble(t.done, s), token };
+        if let Some(s) = ranked.iter().find(|s| s.category() == 3) {
+            let token = ranked.iter().filter_map(|s| s.done_or_review_at()).max().unwrap_or(0);
+            // A running review loops the review animation until it ends.
+            let state = if s.review.view.running() { "reviewing" } else { "review" };
+            return PetState { state, bubble: bubble(&s.done_text(t), s), token };
         }
         PetState::default()
     }
@@ -1082,6 +1110,66 @@ mod tests {
         assert_eq!(t.get("s").unwrap().status_word(&EN), "Server error");
         t.mark_seen("s");
         assert_eq!((t.get("s").unwrap().error.as_deref(), t.get("s").unwrap().server_error()), (None, false));
+    }
+
+    #[test]
+    fn reviews_take_the_place_of_done() {
+        use crate::review::{Finding, Report, Severity, View};
+        let done = |n: usize, at: i64| View::Done {
+            at,
+            result: Ok(Report {
+                findings: vec![
+                    Finding {
+                        severity: Severity::Minor,
+                        file: String::new(),
+                        line: 0,
+                        title: "t".into(),
+                        why: String::new(),
+                        fix: String::new()
+                    };
+                    n
+                ],
+                partial: false,
+            }),
+        };
+        let mut t = Sessions::default();
+        t.apply_hook(&hook("Stop", "s"), 10);
+        t.get_mut("s").unwrap().review.view = View::Running { at: 20 };
+        let st = t.aggregate(&EN, 20);
+        assert_eq!(
+            (st.state, st.bubble.as_deref(), st.token),
+            ("reviewing", Some("Codex is reviewing \u{b7} proj"), 20)
+        );
+        t.get_mut("s").unwrap().review.view = done(2, 30);
+        let st = t.aggregate(&EN, 30);
+        assert_eq!((st.state, st.bubble.as_deref(), st.token), ("review", Some("Codex: 2 issues \u{b7} proj"), 30));
+        // Opening the session clears Done, not the findings.
+        t.mark_seen("s");
+        assert_eq!(t.get("s").unwrap().category(), 3);
+        assert_eq!(t.aggregate(&EN, 31).bubble.as_deref(), Some("Codex: 2 issues \u{b7} proj"));
+        // A question whether to review counts as declined.
+        let work = crate::review::Work {
+            top: "/w".into(),
+            diff: crate::snapshot::Diff { text: String::new(), lines: 3, partial: false },
+            hash: "h".into(),
+        };
+        t.get_mut("s").unwrap().review.view = View::Asking { at: 40, work };
+        assert_eq!(t.aggregate(&EN, 40).bubble.as_deref(), Some("Review with Codex? \u{b7} proj"));
+        t.mark_seen("s");
+        assert_eq!((t.get("s").unwrap().category(), t.aggregate(&EN, 41).state), (5, "idle"));
+        // Claude reviews a Codex session; a busy session is just busy.
+        t.apply_hook(&codex("Stop", "c"), 50);
+        t.get_mut("c").unwrap().review.view = View::Running { at: 50 };
+        assert_eq!(t.aggregate(&EN, 50).bubble.as_deref(), Some("Claude is reviewing \u{b7} web (Codex)"));
+        t.apply_hook(&codex("UserPromptSubmit", "c"), 60);
+        assert_eq!((t.get("c").unwrap().category(), t.aggregate(&EN, 60).state), (4, "running"));
+        // The newest review ranks first.
+        t.apply_hook(&codex("Stop", "c"), 70);
+        t.get_mut("s").unwrap().review.view = done(1, 80);
+        t.mark_seen("c");
+        t.get_mut("c").unwrap().review.view = done(0, 90);
+        assert_eq!(t.ranked()[0].session_id, "c");
+        assert_eq!(t.aggregate(&EN, 90).bubble.as_deref(), Some("Claude: looks good \u{b7} web (Codex) +1"));
     }
 
     #[test]

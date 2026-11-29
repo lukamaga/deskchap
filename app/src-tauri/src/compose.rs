@@ -1,9 +1,11 @@
 //! The compose window: write or dictate a prompt for a session. Delivery goes
 //! through the session's mod (the outbox), else the clipboard, or a
-//! `claude://code/new` link for a new session.
+//! `claude://code/new` link for a new session. The text can also go to Codex
+//! as a question ("Ask Codex", see `opinion.rs`). The review window is placed
+//! the same way as this panel.
 
-use crate::geometry::{self, Rect, BAR_SPACE, BUBBLE_SPACE};
-use crate::{core, dictation, focus, now_ms, outbox, refresh, sessions, texts, PET_WINDOW};
+use crate::geometry::{self, Rect, BAR_SPACE};
+use crate::{core, dictation, focus, now_ms, opinion, outbox, refresh, reviewer, sessions, texts, PET_WINDOW};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::sync::{Mutex, MutexGuard};
@@ -16,12 +18,18 @@ use tauri::{
 const WINDOW: &str = "compose";
 /// The target id for a new session.
 const NEW_TARGET: &str = "new";
-/// The panel's width before it is clamped to the work area, logical pixels.
-const PANEL_WIDTH: f64 = 320.0;
-/// The panel's height with one line of text.
-const PANEL_HEIGHT: f64 = 44.0;
-/// The panel's height with 4 lines: it goes under the pet only when this fits.
-const PANEL_MAX_HEIGHT: f64 = 104.0;
+/// The target id for a question to Codex.
+const ASK_CODEX_TARGET: &str = "ask-codex";
+/// A panel window's size in logical pixels: its width before it is clamped to
+/// the work area, its first height, and the height it goes under the pet with.
+#[derive(Clone, Copy)]
+pub(crate) struct Panel {
+    pub width: f64,
+    pub height: f64,
+    pub max_height: f64,
+}
+/// One line of text first, 4 lines at most.
+const PANEL: Panel = Panel { width: 320.0, height: 44.0, max_height: 104.0 };
 /// Transparent room around the panel for its shadow: the `body` padding in compose.css.
 const MARGIN: f64 = 8.0;
 /// Gap between the pet and the panel when the panel is above the pet.
@@ -37,20 +45,20 @@ pub struct Anchor {
     bottom: f64,
 }
 
-/// The compose window's place on the pet's display, physical pixels except
+/// A panel window's place on the pet's display, physical pixels except
 /// `width` and `height`, which are logical.
 #[derive(Clone, Copy)]
-struct Place {
+pub(crate) struct Place {
     x: f64,
     /// The window edge next to the pet: its top, or its bottom when `above`.
     edge: f64,
-    above: bool,
-    scale: f64,
+    pub above: bool,
+    pub scale: f64,
     work: Rect,
     /// The window width.
     width: f64,
     /// The panel height, as the page last reported it.
-    height: f64,
+    pub height: f64,
 }
 
 /// The open window's place. Never held while calling a window API.
@@ -65,10 +73,10 @@ pub fn is_open() -> bool {
     place_lock().is_some()
 }
 
-/// The compose window's place for the pet's current position, with the panel's
+/// A panel window's place for the pet's current position, with the panel's
 /// top where the pill is, or its bottom just above the pet when there is no
-/// room below for 4 lines.
-fn placement(app: &AppHandle, at: Option<Anchor>) -> Option<Place> {
+/// room below for `panel.max_height`.
+pub(crate) fn placement(app: &AppHandle, at: Option<Anchor>, panel: Panel) -> Option<Place> {
     let pet = app.get_webview_window(PET_WINDOW)?;
     let (pos, size, sf) = (pet.outer_position().ok()?, pet.outer_size().ok()?, pet.scale_factor().ok()?);
     let monitor = pet.current_monitor().ok().flatten()?;
@@ -79,22 +87,23 @@ fn placement(app: &AppHandle, at: Option<Anchor>) -> Option<Place> {
     let window_h = size.height as f64 / sf;
     let at = at
         .filter(|a| a.top.is_finite() && a.bottom.is_finite())
-        .unwrap_or(Anchor { top: BUBBLE_SPACE, bottom: window_h - BAR_SPACE + 6.0 });
+        // Without an anchor (the review window): above the bubble, where the pill is.
+        .unwrap_or(Anchor { top: 0.0, bottom: window_h - BAR_SPACE + 6.0 });
     let (top, bottom) = (at.top.clamp(0.0, window_h), at.bottom.clamp(0.0, window_h));
-    let width = (PANEL_WIDTH + 2.0 * MARGIN).min(work.w / scale);
+    let width = (panel.width + 2.0 * MARGIN).min(work.w / scale);
     let (x, edge, above) = geometry::compose_place(
         pos.x as f64 + size.width as f64 / 2.0,
         pos.y as f64 + bottom * sf - MARGIN * scale,
         pos.y as f64 + top * sf - (GAP - MARGIN) * scale,
         work,
         width * scale,
-        (PANEL_MAX_HEIGHT + 2.0 * MARGIN) * scale,
+        (panel.max_height + 2.0 * MARGIN) * scale,
     );
-    Some(Place { x, edge, above, scale, work, width, height: PANEL_HEIGHT })
+    Some(Place { x, edge, above, scale, work, width, height: panel.height })
 }
 
 /// The window's top-left corner and logical size for `p`.
-fn frame(p: &Place) -> (PhysicalPosition<f64>, LogicalSize<f64>) {
+pub(crate) fn frame(p: &Place) -> (PhysicalPosition<f64>, LogicalSize<f64>) {
     let h = ((p.height + 2.0 * MARGIN) * p.scale).min(p.work.h);
     let y = geometry::compose_top(p.edge, p.above, h, p.work);
     (PhysicalPosition::new(p.x, y), LogicalSize::new(p.width, h / p.scale))
@@ -110,7 +119,7 @@ fn position(p: PhysicalPosition<f64>, scale: f64) -> Position {
     }
 }
 
-fn apply(w: &WebviewWindow, p: &Place) {
+pub(crate) fn apply(w: &WebviewWindow, p: &Place) {
     let (at, size) = frame(p);
     let _ = w.set_size(size);
     let _ = w.set_position(position(at, p.scale));
@@ -123,7 +132,7 @@ fn open_window(app: &AppHandle, dictate: bool, at: Option<Anchor>) {
     static OPENING: Mutex<()> = Mutex::new(());
     let _one_at_a_time = OPENING.lock().unwrap_or_else(|e| e.into_inner());
     let existing = app.get_webview_window(WINDOW);
-    let place = placement(app, at).map(|mut p| {
+    let place = placement(app, at, PANEL).map(|mut p| {
         // An open panel keeps its height; a new one starts with one line.
         if let (Some(_), Some(old)) = (&existing, *place_lock()) {
             p.height = old.height;
@@ -154,7 +163,7 @@ fn open_window(app: &AppHandle, dictate: bool, at: Option<Anchor>) {
                     let (at, size) = frame(&p);
                     builder.inner_size(size.width, size.height).position(at.x / p.scale, at.y / p.scale)
                 }
-                None => builder.inner_size(PANEL_WIDTH + 2.0 * MARGIN, PANEL_HEIGHT + 2.0 * MARGIN).center(),
+                None => builder.inner_size(PANEL.width + 2.0 * MARGIN, PANEL.height + 2.0 * MARGIN).center(),
             };
             match builder.build() {
                 Ok(w) => {
@@ -220,13 +229,16 @@ pub fn compose_fit(window: WebviewWindow, height: f64) {
     }
 }
 
-/// Sessions ranked like a click, so the first is the default target, then a new
-/// session. `kind` picks the colour of the status dot.
+/// Sessions ranked like a click, so the first is the default target, then Ask
+/// Codex when the Codex CLI is here, then a new session. `kind` picks the
+/// colour of the status dot.
 #[tauri::command]
 pub fn compose_targets(app: AppHandle) -> Value {
     // A stuck session gets the colour of one that needs you.
     const KINDS: [&str; 6] = ["waiting", "waiting", "failed", "done", "busy", "idle"];
     let t = texts::get();
+    let home = core(&app).lock().home.clone();
+    let codex = reviewer::find(reviewer::Tool::Codex, &home).is_some();
     let shared = core(&app);
     let c = shared.lock();
     let mut list: Vec<Value> = c
@@ -238,11 +250,15 @@ pub fn compose_targets(app: AppHandle) -> Value {
             json!({"id": s.session_id, "label": s.label(), "status": s.status_word(t), "kind": kind})
         })
         .collect();
+    if codex && !list.is_empty() {
+        list.push(json!({"id": ASK_CODEX_TARGET, "label": t.ask_codex, "status": "", "kind": "codex"}));
+    }
     list.push(json!({"id": NEW_TARGET, "label": t.new_session, "status": "", "kind": "new"}));
     Value::Array(list)
 }
 
-/// Sends `text` to `target`, a session id or `new`. Errors are shown in the window.
+/// Sends `text` to `target`, a session id, `ask-codex` or `new`. Errors are
+/// shown in the window.
 #[tauri::command]
 pub async fn compose_send(app: AppHandle, target: String, text: String) -> Result<(), String> {
     let t = texts::get();
@@ -262,29 +278,43 @@ pub async fn compose_send(app: AppHandle, target: String, text: String) -> Resul
         }
         return Ok(());
     }
+    if target == ASK_CODEX_TARGET {
+        return opinion::ask(&app, text);
+    }
     if !sessions::valid_hook_id(&target) {
         return Err(format!("unknown target {target:?}"));
     }
+    deliver(&app, &target, text, false)
+}
+
+/// Sends `text` to a session as a prompt: through its mod when it polls, else
+/// copied to the clipboard while the session opens like a click. `own` marks
+/// it as the app's prompt (findings from a review), so it starts no new round.
+pub(crate) fn deliver(app: &AppHandle, target: &str, text: String, own: bool) -> Result<(), String> {
+    let t = texts::get();
     let now = now_ms();
     let (queued, label) = {
-        let shared = core(&app);
+        let shared = core(app);
         let mut c = shared.lock();
-        let label = c.sessions.get(&target).map(|s| s.label());
+        let label = c.sessions.get(target).map(|s| s.label());
         // A session that just ended may still count as alive for a moment.
-        let alive = label.is_some() && c.outbox.alive(&target, now);
+        let alive = label.is_some() && c.outbox.alive(target, now);
         if alive {
-            c.outbox.push(&target, text.clone(), now);
+            c.outbox.push(target, text.clone(), now);
+        }
+        if let Some(s) = c.sessions.get_mut(target).filter(|_| own) {
+            s.review.own_at = Some(now);
         }
         (alive, label.unwrap_or_else(|| "Claude".into()))
     };
     if queued {
-        show_note(&app, format!("{} \u{b7} {label}", t.sent));
+        show_note(app, format!("{} \u{b7} {label}", t.sent));
     } else {
         // No mod fetches for this session: copy, then open it like a click.
         copy(&text)?;
-        show_note(&app, format!("{} \u{b7} {} {label}", t.copied, t.paste_in));
+        show_note(app, format!("{} \u{b7} {} {label}", t.copied, t.paste_in));
         front::forget();
-        crate::spawn_open(&app, Some(target));
+        crate::spawn_open(app, Some(target.to_string()));
     }
     Ok(())
 }
@@ -296,7 +326,7 @@ pub fn start_dictation(app: AppHandle, window: WebviewWindow) {
     let _ = app.run_on_main_thread(move || dictation::start(&window));
 }
 
-fn copy(text: &str) -> Result<(), String> {
+pub(crate) fn copy(text: &str) -> Result<(), String> {
     arboard::Clipboard::new().and_then(|mut c| c.set_text(text)).map_err(|e| format!("Cannot copy: {e}"))
 }
 

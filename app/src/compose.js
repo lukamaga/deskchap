@@ -49,13 +49,12 @@ function changed() {
   if (!noteEl.hidden) showNote("");
 }
 
-/** "Message <label>", cut with an ellipsis to fit the field. */
-function placeholder(label) {
+/** `text`, such as "Message <label>", cut with an ellipsis to fit the field. */
+function placeholder(text) {
   const ctx = (placeholder.ctx ||= document.createElement("canvas").getContext("2d"));
   const cs = getComputedStyle(textEl);
   ctx.font = `${cs.fontSize} ${cs.fontFamily}`;
   const room = textEl.clientWidth - 4;
-  let text = `Message ${label}`;
   if (ctx.measureText(text).width > room) {
     while (text.length > 9 && ctx.measureText(`${text}…`).width > room) text = text.slice(0, -1);
     text = `${text.trimEnd()}…`;
@@ -63,19 +62,23 @@ function placeholder(label) {
   return text;
 }
 
+// Targets that are not sessions: a new session, and a question to Codex.
+const NOT_SESSION = { new: "Message Claude", codex: "Ask Codex" };
+
 function choose(t) {
   target = t;
-  const isNew = t.kind === "new";
-  targetEl.classList.toggle("new", isNew);
+  const special = NOT_SESSION[t.kind];
+  targetEl.classList.toggle("new", t.kind === "new");
+  targetEl.classList.toggle("codex", t.kind === "codex");
   targetEl.dataset.kind = t.kind;
-  letterEl.textContent = isNew ? "" : [...t.label.trim()][0]?.toUpperCase() || "C";
-  const name = isNew ? t.label : `${t.label} · ${t.status}`;
+  letterEl.textContent = special ? "" : [...t.label.trim()][0]?.toUpperCase() || "C";
+  const name = special ? t.label : `${t.label} · ${t.status}`;
   targetEl.setAttribute("aria-label", `Send to ${name}`);
   targetEl.title = `Send to ${name}`;
-  textEl.placeholder = placeholder(isNew ? "Claude" : t.label);
+  textEl.placeholder = placeholder(special || `Message ${t.label}`);
 }
 
-/** Sessions ranked like a click, then "New session". Keeps the current choice. */
+/** Sessions ranked like a click, then "Ask Codex" and "New session". Keeps the current choice. */
 async function loadTargets() {
   const list = await invoke("compose_targets").catch(() => []);
   targets = list.length ? list : [{ id: "new", label: "New session", status: "", kind: "new" }];
@@ -97,6 +100,9 @@ function fillList() {
       row.dataset.kind = t.kind;
       if (t.kind === "new") {
         row.innerHTML = '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 4v12M4 10h12" /></svg>';
+      } else if (t.kind === "codex") {
+        row.innerHTML =
+          '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M7.6 7.6a2.4 2.4 0 1 1 3.5 2.1c-.7.4-1.1.9-1.1 1.7v.3M10 14.3v.1" /></svg>';
       } else {
         row.append(Object.assign(document.createElement("span"), { className: "dot" }));
       }

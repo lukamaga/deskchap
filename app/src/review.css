@@ -1,0 +1,345 @@
+/* The review window: a dark panel in the compose panel's place with the
+   reviewer's findings, or Codex's answer. The window is the panel's size plus
+   8 px around it for the shadow; review.js asks Rust to resize it whenever the
+   panel's height changes. */
+:root {
+  color-scheme: dark;
+  --panel: rgba(20, 20, 22, 0.94);
+  --border: rgba(255, 255, 255, 0.08);
+  --text: rgba(255, 255, 255, 0.92);
+  --muted: rgba(255, 255, 255, 0.56);
+  --faint: rgba(255, 255, 255, 0.38);
+  --hover: rgba(255, 255, 255, 0.1);
+  --accent: #e07a5f;
+  --error: #ff9b85;
+  --critical: #f0705f;
+  --important: #f5b74e;
+  --minor: rgba(255, 255, 255, 0.38);
+  --good: #5fc98a;
+}
+
+html,
+body {
+  margin: 0;
+  height: 100%;
+  overflow: hidden;
+  background: transparent;
+}
+
+body {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-start;
+  padding: 8px;
+  color: var(--text);
+  font: 13px/18px -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+  cursor: default;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+/* Above the pet the bottom edge stays put. */
+body.above {
+  justify-content: flex-end;
+}
+
+#panel {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  max-height: 460px;
+  border: 1px solid var(--border);
+  border-radius: 18px;
+  background: var(--panel);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.24);
+  animation: open 160ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+@keyframes open {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+body.above #panel {
+  animation-name: open-up;
+}
+
+@keyframes open-up {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+header {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 12px 10px 10px 16px;
+}
+
+.heading {
+  flex: 1;
+  min-width: 0;
+}
+
+h1 {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 18px;
+}
+
+#sub {
+  margin: 1px 0 0;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 16px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+button {
+  box-sizing: border-box;
+  height: 28px;
+  margin: 0;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 14px;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: default;
+}
+
+button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+button:active:not(:disabled) {
+  opacity: 0.75;
+}
+
+button:disabled {
+  opacity: 0.35;
+}
+
+button[hidden] {
+  display: none;
+}
+
+.icon {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 28px;
+  padding: 0;
+  color: var(--muted);
+}
+
+.icon:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.icon svg {
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+}
+
+.ghost {
+  color: var(--muted);
+}
+
+.ghost:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.secondary {
+  background: rgba(255, 255, 255, 0.1);
+}
+
+.secondary:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.16);
+}
+
+.primary {
+  background: var(--accent);
+  color: #fff;
+}
+
+.primary:hover:not(:disabled) {
+  filter: brightness(1.08);
+}
+
+/* The findings, most severe first. Only this part scrolls. */
+#list {
+  min-height: 0;
+  margin: 0;
+  padding: 0 8px;
+  overflow-y: auto;
+  list-style: none;
+  border-top: 1px solid var(--border);
+}
+
+#list[hidden],
+#message[hidden],
+#answer[hidden],
+#note[hidden] {
+  display: none;
+}
+
+.finding {
+  padding: 10px 8px;
+  border-bottom: 1px solid var(--border);
+}
+
+.finding:last-child {
+  border-bottom: 0;
+}
+
+.finding .top {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  font-size: 12px;
+  line-height: 16px;
+}
+
+.sev {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  color: var(--sev);
+  font-weight: 600;
+}
+
+.sev::before {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--sev);
+}
+
+[data-severity="critical"] {
+  --sev: var(--critical);
+}
+
+[data-severity="important"] {
+  --sev: var(--important);
+}
+
+[data-severity="minor"] {
+  --sev: var(--minor);
+}
+
+.place {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--muted);
+  font: 11.5px/16px ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.finding .title {
+  margin-top: 3px;
+  font-weight: 600;
+}
+
+.finding .why,
+.finding .fix {
+  margin-top: 3px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.finding .fix b {
+  color: var(--text);
+  font-weight: 500;
+}
+
+/* Looks good, a failed review, or nothing to show. */
+#message {
+  margin: 0;
+  padding: 14px 16px;
+  border-top: 1px solid var(--border);
+  color: var(--muted);
+  overflow-wrap: anywhere;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+#message.good {
+  color: var(--good);
+}
+
+#message.error {
+  color: var(--error);
+}
+
+/* Codex's answer as plain text. */
+#answer {
+  min-height: 0;
+  margin: 0;
+  padding: 12px 16px;
+  overflow-y: auto;
+  border-top: 1px solid var(--border);
+  font: inherit;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+footer {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  padding: 8px 8px 8px 16px;
+  border-top: 1px solid var(--border);
+}
+
+#note {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--error);
+  font-size: 12px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #panel {
+    animation: none;
+  }
+}

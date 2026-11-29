@@ -1,8 +1,8 @@
 //! Tamagent: a desktop pet for Claude Code.
 //!
-//! Threads: the HTTP server, the registry reader (1 s), the visibility check (2 s)
-//! and the cursor poll (40 ms near the pet, else 100 ms). They share `Core`
-//! behind one mutex.
+//! Threads: the HTTP server, the registry reader (1 s), the visibility check (2 s),
+//! the cursor poll (40 ms near the pet, else 100 ms) and the second opinion's git
+//! worker and reviews. They share `Core` behind one mutex.
 //! Rule: never call a Tauri window or menu API while holding that mutex, because
 //! those calls may wait for the main thread, which may be waiting for the mutex.
 //! Changes to the tray menu, the `pet-state` event and show/hide run on the main
@@ -16,11 +16,16 @@ mod dictation;
 mod focus;
 mod geometry;
 mod menu;
+mod opinion;
 mod outbox;
 mod pets;
+mod proc;
+mod review;
+mod reviewer;
 mod server;
 mod sessions;
 mod settings;
+mod snapshot;
 mod texts;
 mod visibility;
 mod watchdog;
@@ -72,9 +77,20 @@ struct Core {
     outbox: outbox::Outbox,
     /// A short bubble such as "Sent · label" and when it ends (ms since epoch).
     note: Option<(String, i64)>,
+    /// Diffs already reviewed and today's count (`~/.tamagent/reviews.json`).
+    reviews: review::Store,
 }
 
 impl Core {
+    /// Queues a prompt of the app's own for a session: the continue prompt or
+    /// review findings. It starts no new review round when it arrives.
+    fn queue_own(&mut self, id: &str, text: String, now: i64) {
+        self.outbox.push(id, text, now);
+        if let Some(s) = self.sessions.get_mut(id) {
+            s.review.own_at = Some(now);
+        }
+    }
+
     fn menu_model(&self) -> menu::MenuModel {
         let t = texts::get();
         let mut ranked = self.sessions.ranked();
@@ -93,6 +109,8 @@ impl Core {
             launch_at_login: self.settings.launch_at_login,
             hidden: self.hidden_for_now,
             watchdog: self.settings.watchdog.clone(),
+            second_opinion: self.settings.second_opinion.clone(),
+            reviews_today: self.reviews.today(&review::today()),
         }
     }
 
@@ -115,6 +133,8 @@ impl Core {
                     "pid": s.pid,
                     "inRegistry": s.in_registry,
                     "updatedAt": s.updated_at,
+                    "review": s.review.view.json(),
+                    "snapshot": s.review.before.is_some(),
                 })
             })
             .collect();
@@ -127,6 +147,7 @@ impl Core {
             "hiddenForNow": self.hidden_for_now,
             "hitRects": self.hit_rects,
             "settings": self.settings,
+            "reviewsToday": self.reviews.today(&review::today()),
         })
     }
 }
@@ -161,9 +182,7 @@ fn refresh(app: &AppHandle) {
         for e in events {
             match e {
                 watchdog::Event::Remind(_) => wave = true,
-                watchdog::Event::Continue(id) => {
-                    c.outbox.push(&id, t.continue_prompt.to_string(), now);
-                }
+                watchdog::Event::Continue(id) => c.queue_own(&id, t.continue_prompt.to_string(), now),
             }
         }
         let mut st = c.sessions.aggregate(t, now);
@@ -172,6 +191,10 @@ fn refresh(app: &AppHandle) {
         }
         if let Some((text, _)) = &c.note {
             st.bubble = Some(text.clone());
+        }
+        // While Codex answers a question from the compose window.
+        if let (None, Some(label)) = (&st.bubble, opinion::asking()) {
+            st.bubble = Some(format!("{} \u{b7} {label}", t.asking_codex));
         }
         if st.state != c.pet_state.state {
             // "Hide for now" lasts until the next state change.
@@ -384,7 +407,7 @@ fn open_session(app: &AppHandle, id: Option<String>) {
         let label = s.map(|s| s.label()).unwrap_or_default();
         let (route, seen) = (focus::route(s), s.map(|s| s.session_id.clone()));
         if let Some(sid) = seen.as_deref().filter(|_| resume) {
-            c.outbox.push(sid, t.continue_prompt.to_string(), now);
+            c.queue_own(sid, t.continue_prompt.to_string(), now);
             c.sessions.mark_seen(sid);
         }
         (route, seen, resume.then_some(label))
@@ -454,6 +477,40 @@ fn toggle_codex(app: &AppHandle) {
     rebuild_tray(app);
 }
 
+/// Sets who reviews `author`'s work. The first time a direction is turned on,
+/// a dialog says what is sent where; it is turned on only after the user agrees.
+/// Runs on a thread of its own: the dialog waits for an answer.
+fn set_review(app: &AppHandle, author: sessions::Agent, mode: settings::Mode) {
+    static BUSY: Mutex<()> = Mutex::new(());
+    let Ok(_one_at_a_time) = BUSY.try_lock() else { return };
+    let t = texts::get();
+    let codex = author == sessions::Agent::Claude;
+    let confirmed = {
+        let shared = core(app);
+        let c = shared.lock();
+        let so = &c.settings.second_opinion;
+        if codex {
+            so.codex_confirmed
+        } else {
+            so.claude_confirmed
+        }
+    };
+    let text = if codex { t.opinion_codex_confirm } else { t.opinion_claude_confirm };
+    if mode == settings::Mode::Off || confirmed || dialog::confirm(t.opinion_title, text, t.codex_turn_on, t.cancel) {
+        update_settings(app, |s| {
+            let so = &mut s.second_opinion;
+            if codex {
+                so.codex_confirmed |= mode != settings::Mode::Off;
+                so.codex_reviews_claude = mode;
+            } else {
+                so.claude_confirmed |= mode != settings::Mode::Off;
+                so.claude_reviews_codex = mode;
+            }
+        });
+    }
+    rebuild_tray(app);
+}
+
 /// The menu toggles a check mark itself when it is clicked, even when the
 /// setting does not change. Rebuilding the tray menu puts the marks right again.
 fn rebuild_tray(app: &AppHandle) {
@@ -504,6 +561,20 @@ fn on_menu(app: &AppHandle, id: &str) {
         Some(Action::ToggleCodex) => {
             let a = app.clone();
             std::thread::spawn(move || toggle_codex(&a));
+            rebuild_tray(app);
+        }
+        Some(Action::ReviewCodex(mode)) => {
+            let a = app.clone();
+            std::thread::spawn(move || set_review(&a, sessions::Agent::Claude, mode));
+            rebuild_tray(app);
+        }
+        Some(Action::ReviewClaude(mode)) => {
+            let a = app.clone();
+            std::thread::spawn(move || set_review(&a, sessions::Agent::Codex, mode));
+            rebuild_tray(app);
+        }
+        Some(Action::ReviewEffort(e)) => {
+            update_settings(app, |s| s.second_opinion.effort = e);
             rebuild_tray(app);
         }
         Some(Action::Hide) => {
@@ -698,7 +769,14 @@ struct HttpBackend(AppHandle);
 
 impl server::Backend for HttpBackend {
     fn hook(&self, event: Value) {
-        let shot = core(&self.0).lock().sessions.apply_hook(&event, now_ms());
+        let shot = {
+            let shared = core(&self.0);
+            let mut c = shared.lock();
+            let now = now_ms();
+            let shot = c.sessions.apply_hook(&event, now);
+            opinion::on_hook(&mut c, &event, now);
+            shot
+        };
         if let Some(shot) = shot {
             let _ = self.0.emit("oneshot", shot.row());
         }
@@ -784,9 +862,15 @@ fn set_size(app: AppHandle, size: u32) {
     update_settings(&app, |s| s.size = size.clamp(settings::MIN_SIZE, settings::MAX_SIZE));
 }
 
+/// A click on the pet. A review question or findings in the bubble take the
+/// click; else it opens the top-ranked session.
 #[tauri::command]
 fn open_top_session(app: AppHandle) {
-    spawn_open(&app, None);
+    std::thread::spawn(move || {
+        if !opinion::click(&app) {
+            open_session(&app, None);
+        }
+    });
 }
 
 #[tauri::command]
@@ -815,6 +899,7 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         pet_roots.push((res.join("pets"), "bundled"));
     }
     let size = loaded.size;
+    let reviews = review::Store::load(&home.join(".tamagent/reviews.json"));
     app.manage(Shared(Arc::new(Mutex::new(Core {
         home: home.clone(),
         sessions: Default::default(),
@@ -835,7 +920,9 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         window_moved: true,
         outbox: Default::default(),
         note: None,
+        reviews,
     }))));
+    opinion::start(&handle);
     rescan_pets(&handle);
 
     let (w, h) = geometry::window_size(size);
@@ -929,7 +1016,12 @@ pub fn run() {
             compose::compose_fit,
             compose::compose_targets,
             compose::compose_send,
-            compose::start_dictation
+            compose::start_dictation,
+            opinion::review_get,
+            opinion::review_fit,
+            opinion::review_send,
+            opinion::review_dismiss,
+            opinion::review_copy
         ])
         .setup(setup)
         .build(tauri::generate_context!())

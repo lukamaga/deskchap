@@ -62,6 +62,40 @@ pub struct Texts {
     pub codex_trust: &'static str,
     pub codex_backup: &'static str,
     pub codex_failed: &'static str,
+    /// Second opinion bubbles: "Review with Codex? · label", "Codex is reviewing",
+    /// "Codex: looks good", "Codex: 3 issues", "Codex: review failed".
+    pub review_with: &'static str,
+    pub is_reviewing: &'static str,
+    pub looks_good: &'static str,
+    pub issue: &'static str,
+    pub issues: &'static str,
+    pub review_failed: &'static str,
+    /// After the reviewer's name in the message to the author.
+    pub review_intro: &'static str,
+    /// The compose target that asks Codex, and the bubble while it answers.
+    pub ask_codex: &'static str,
+    pub asking_codex: &'static str,
+    pub menu_second_opinion: &'static str,
+    pub menu_codex_reviews: &'static str,
+    pub menu_claude_reviews: &'static str,
+    pub menu_needs_watch_codex: &'static str,
+    pub menu_review_effort: &'static str,
+    pub mode_off: &'static str,
+    pub mode_ask: &'static str,
+    pub mode_auto: &'static str,
+    pub effort_low: &'static str,
+    pub effort_medium: &'static str,
+    pub effort_high: &'static str,
+    pub effort_max: &'static str,
+    /// "Reviews today: 3"
+    pub reviews_today: &'static str,
+    pub opinion_title: &'static str,
+    pub opinion_codex_confirm: &'static str,
+    pub opinion_claude_confirm: &'static str,
+    pub no_codex: &'static str,
+    pub no_claude: &'static str,
+    pub no_folder: &'static str,
+    pub still_asking: &'static str,
 }
 
 pub const EN: Texts = Texts {
@@ -123,6 +157,41 @@ pub const EN: Texts = Texts {
                   or open Settings > Hooks in the Codex app.",
     codex_backup: "The old file is saved as",
     codex_failed: "Cannot change the Codex hooks",
+    review_with: "Review with",
+    is_reviewing: "is reviewing",
+    looks_good: "looks good",
+    issue: "issue",
+    issues: "issues",
+    review_failed: "review failed",
+    review_intro: "reviewed your last change and found these issues. Check each one and fix the real ones:",
+    ask_codex: "Ask Codex",
+    asking_codex: "Asking Codex",
+    menu_second_opinion: "Second opinion",
+    menu_codex_reviews: "Codex reviews Claude",
+    menu_claude_reviews: "Claude reviews Codex",
+    menu_needs_watch_codex: "Needs Watch Codex sessions",
+    menu_review_effort: "Review effort",
+    mode_off: "Off",
+    mode_ask: "Ask",
+    mode_auto: "Auto",
+    effort_low: "Low",
+    effort_medium: "Medium",
+    effort_high: "High",
+    effort_max: "Max",
+    reviews_today: "Reviews today:",
+    opinion_title: "Second opinion",
+    opinion_codex_confirm: "When a Claude task finishes, Tamagent sends the diff of that task to your Codex CLI \
+                            for a review. Codex runs read-only in the session folder and may read the files there. \
+                            Your prompts and the conversation are not sent.\n\n\
+                            The review uses your own ChatGPT plan, like any Codex task.",
+    opinion_claude_confirm: "When a Codex task finishes, Tamagent sends the diff of that task to your Claude Code \
+                             for a review. Claude runs in plan mode with only Read, Grep and Glob in the session \
+                             folder. Your prompts and the conversation are not sent.\n\n\
+                             The review uses your own Claude plan, like any Claude Code task.",
+    no_codex: "Codex CLI not found. Install it, or the ChatGPT app.",
+    no_claude: "Claude Code not found.",
+    no_folder: "No session folder to ask in.",
+    still_asking: "Codex is still answering.",
 };
 
 /// The texts the app shows.

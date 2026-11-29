@@ -114,10 +114,16 @@ pub enum Event {
     Continue(String),
 }
 
+/// True when a prompt that arrives at `now` is the one the app queued at
+/// `sent_at`: within `OWN_PROMPT_MS`. Forgets `sent_at` either way.
+pub fn is_own_prompt(sent_at: &mut Option<i64>, now: i64) -> bool {
+    sent_at.take().is_some_and(|t| now - t <= OWN_PROMPT_MS)
+}
+
 /// A prompt reached the session. Your own prompt resets the auto-continue count.
 pub fn on_prompt(w: &mut State, now: i64) {
     w.retry_at = None;
-    if !w.auto_at.take().is_some_and(|t| now - t <= OWN_PROMPT_MS) {
+    if !is_own_prompt(&mut w.auto_at, now) {
         w.auto_count = 0;
     }
 }

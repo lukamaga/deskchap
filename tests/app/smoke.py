@@ -4,8 +4,10 @@ Usage: python tests/app/smoke.py <path to Tamagent or Tamagent.exe>
 
 It runs the app on a free port with an empty session registry, adds one fake
 live session for this Python process, posts hook events like the plugin does
-and checks /state after each step. Only the standard library is used, so it
-runs the same on the macOS and Windows CI runners.
+and checks /state after each step. On macOS and Linux it also runs a second
+opinion: a fake `codex` first on PATH reviews a task in a temporary git
+repository, and no real Codex ever runs. Only the standard library is used, so
+it runs the same on the macOS and Windows CI runners.
 
 Quit a running Tamagent first when you run this on your own machine: a second
 copy only tells the running one to show the pet, then exits. On macOS and
@@ -25,6 +27,25 @@ import urllib.request
 from pathlib import Path
 
 TIMEOUT = 60  # seconds for the first /health, the app may compile shaders or start WebView2
+
+# A fake Codex: records its arguments, its stdin and the schema, then writes a fixed review.
+FAKE_CODEX = """#!/bin/sh
+printf '%s\\n' "$@" > "$FAKE_CODEX_LOG"
+cat > "$FAKE_CODEX_LOG.stdin"
+out=
+while [ $# -gt 0 ]; do
+  [ "$1" = "-o" ] && out=$2
+  [ "$1" = "--output-schema" ] && cp "$2" "$FAKE_CODEX_LOG.schema"
+  shift
+done
+cat > "$out" <<'END'
+{"findings": [
+  {"severity": "minor", "file": "app.py", "line": 6, "title": "Unused value", "why": "x is never read", "fix": "Remove it"},
+  {"severity": "critical", "file": "app.py", "line": 2, "title": "Divides by zero", "why": "b can be 0", "fix": "Check b"}
+]}
+END
+"""
+INTRO = "Codex reviewed your last change and found these issues. Check each one and fix the real ones:"
 
 
 def free_port():
@@ -46,6 +67,12 @@ def request(base, method, path, body=None, headers=None):
         return e.code, None
     except (urllib.error.URLError, ConnectionError, TimeoutError):
         return 0, None  # not listening yet
+
+
+def git(repo, *args):
+    """Runs git in the test repository; never in any other folder."""
+    cmd = ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"]
+    return subprocess.run(cmd + list(args), check=True, capture_output=True, text=True, timeout=30).stdout
 
 
 def wait_for(what, check, seconds=10):
@@ -97,10 +124,32 @@ def main():
 
     env = dict(os.environ, TAMAGENT_PORT=str(port), CLAUDE_CONFIG_DIR=str(config_dir))
     home = Path.home()
+    review = os.name != "nt"
     if os.name != "nt":
         home = config_dir / "home"
         home.mkdir()
         env["HOME"] = str(home)
+    repo = config_dir / "repo"
+    if review:
+        # A git repository with one commit, and Codex reviews Claude set to Auto.
+        repo.mkdir()
+        git(repo, "init", "-q")
+        (repo / "app.py").write_text("def div(a, b):\n    return 0\n")
+        git(repo, "add", "-A")
+        git(repo, "commit", "-q", "--no-verify", "-m", "one")
+        fake = config_dir / "fakebin"
+        fake.mkdir()
+        (fake / "codex").write_text(FAKE_CODEX)
+        (fake / "codex").chmod(0o755)
+        (config_dir / "codex-home").mkdir()
+        env["PATH"] = f"{fake}{os.pathsep}{env.get('PATH', '')}"
+        env["FAKE_CODEX_LOG"] = str(config_dir / "codex-log")
+        env["CODEX_HOME"] = str(config_dir / "codex-home")  # a real Codex found by mistake is not logged in
+        app_dir = "Library/Application Support" if sys.platform == "darwin" else ".config"
+        settings = home / app_dir / "com.lukamaga.tamagent" / "settings.json"
+        settings.parent.mkdir(parents=True)
+        so = {"codexReviewsClaude": "auto", "codexConfirmed": True}
+        settings.write_text(json.dumps({"secondOpinion": so}))
     log = open(config_dir / "app.log", "w")
     app = subprocess.Popen([str(binary)], env=env, stdout=log, stderr=subprocess.STDOUT)
     ok = False
@@ -187,6 +236,11 @@ def main():
         assert found["agent"] == "codex" and found["label"] == "web (Codex)" and not found["inRegistry"], found
         assert s["pet"]["bubble"] == "Needs you \u00b7 web (Codex) +1", s["pet"]
         print(f"ok   Codex events add a Codex session: {s['pet']['bubble']}")
+
+        if review:
+            second_opinion(base, auth, state, repo, config_dir)
+        else:
+            print("skip second opinion: the fake Codex is a shell script")
         ok = True
     finally:
         app.terminate()
@@ -199,6 +253,81 @@ def main():
             print("---- app output ----")
             print((config_dir / "app.log").read_text(errors="replace"))
     print("smoke test passed")
+
+
+def second_opinion(base, auth, state, repo, config_dir):
+    """A task in a git repository: snapshot, change, Stop, a review by the fake
+    Codex, and the critical finding sent to the session's mod in Auto mode."""
+    codex = {"session_id": "smoke-codex", "cwd": str(config_dir / "web"), "agent": "codex"}
+    for body in ({"session_id": "smoke-hook"}, codex):
+        assert request(base, "POST", "/hook", {"hook_event_name": "SessionEnd", **body}, auth)[0] == 204
+    sid = "smoke-review"
+    messages = []
+
+    def poll():
+        """Polls like the session's mod, so it counts as alive."""
+        code, body = request(base, "GET", f"/outbox?session={sid}", headers=auth)
+        assert code == 200, code
+        messages.extend(m["text"] for m in body["messages"])
+        return next(x for x in state()["sessions"] if x["sessionId"] == sid)
+
+    def hook(event):
+        code, _ = request(base, "POST", "/hook", {"hook_event_name": event, "session_id": sid, "cwd": str(repo)}, auth)
+        assert code == 204, f"/hook {event} returned {code}"
+
+    def reviewed():
+        x = poll()
+        return x if x["review"] and x["review"]["state"] == "done" else None
+
+    def bubble(text):
+        return lambda: (lambda d: d if d["pet"]["bubble"] == text else None)(state())
+
+    hook("SessionStart")
+    hook("UserPromptSubmit")
+    wait_for("the snapshot before the task", lambda: poll()["snapshot"])
+    index = (repo / ".git" / "index").read_bytes()
+    head = git(repo, "rev-parse", "HEAD")
+    (repo / "app.py").write_text("def div(a, b):\n    return a / b\n\n\ndef unused():\n    x = 1\n")
+    (repo / "notes.md").write_text("# notes\n")
+    poll()
+    hook("Stop")
+    found = wait_for("the review", reviewed)
+    assert found["review"] == {"state": "done", "issues": 1}, found
+    wait_for("the findings in the outbox", lambda: poll() and messages)
+    assert len(messages) == 1 and messages[0].startswith(INTRO + "\n"), messages
+    assert "1. [critical] app.py:2 Divides by zero\n   Why: b can be 0\n   Fix: Check b" in messages[0], messages
+    assert "Unused value" not in messages[0], "minor findings wait in the review window"
+    print("ok   Auto: the fake Codex reviewed the task and the critical finding went to the session")
+
+    s = wait_for("the review bubble", bubble("Codex: 1 issue \u00b7 repo"))
+    assert s["pet"]["state"] == "review" and s["reviewsToday"] == 1, s
+    print(f"ok   the bubble shows: {s['pet']['bubble']}, reviews today: {s['reviewsToday']}")
+
+    log = config_dir / "codex-log"
+    args = log.read_text().splitlines()
+    assert args[:6] == ["exec", "-s", "read-only", "--ephemeral", "--skip-git-repo-check", "-C"], args
+    assert Path(args[6]).resolve() == repo.resolve(), (args[6], repo)
+    assert args[7:10] == ["-c", "model_reasoning_effort=medium", "--output-schema"], args
+    assert args[11] == "-o" and args[12].endswith("result.json") and args[13:] == ["-"], args
+    stdin = Path(f"{log}.stdin").read_text()
+    assert "<diff>" in stdin and "+    return a / b" in stdin and "notes.md" not in stdin, stdin
+    schema = json.loads(Path(f"{log}.schema").read_text())
+    assert schema["required"] == ["findings"], schema
+    print("ok   codex exec ran read-only with the schema, and the diff of the code files on stdin")
+
+    assert (repo / ".git" / "index").read_bytes() == index, "the index changed"
+    assert git(repo, "rev-parse", "HEAD") == head and git(repo, "stash", "list") == ""
+    assert git(repo, "status", "--porcelain") == " M app.py\n?? notes.md\n"
+    print("ok   the repository's index, HEAD, stash and files are as they were")
+
+    # The fix arrives as the app's own prompt: it is not reviewed again.
+    hook("UserPromptSubmit")
+    (repo / "app.py").write_text("def div(a, b):\n    return a / b if b else 0\n\n\ndef unused():\n    pass\n")
+    hook("Stop")
+    time.sleep(1.5)
+    assert log.read_text().splitlines() == args, "no second review"
+    assert not poll()["snapshot"]
+    print("ok   one round per task: the fix was not reviewed again")
 
 
 if __name__ == "__main__":

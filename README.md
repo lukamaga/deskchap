@@ -143,6 +143,7 @@ Right-click the pet, or click the Tamagent icon in the menu bar (macOS) or the s
 | **Size** | Tiny 64, Small 96, Medium 120, Large 176, Huge 240, or **Custom size...**: a small window with a slider from 48 to 320 and Reset. The pet resizes while you drag. |
 | **Show** | With Claude or Always. |
 | **Watchdog** | Stuck alert, auto-continue after server errors, the waiting reminder and Codex sessions. See [Watchdog](#watchdog). |
+| **Second opinion** | Codex reviews Claude's work, Claude reviews Codex's work, the review effort and how many reviews ran today. See [Second opinion](#second-opinion). |
 | **Launch at login** | Starts Tamagent when you log in. |
 | **Hide for now** | Hides the pet until its state changes. While it is hidden, the item reads **Show pet**. Opening Tamagent again (Spotlight, Finder or Launchpad on macOS, the Start menu on Windows) also shows it. |
 | **Quit Tamagent** | Quits the app. The next session start launches it again. |
@@ -253,14 +254,30 @@ It tries them in order, at most three, for the current turn only. Login, billing
 
 **Codex trust step.** Turning on **Watch Codex sessions** asks first, then adds Tamagent's hooks to `~/.codex/hooks.json` and keeps a backup. The hooks send only the event name, the session id, the folder and a status. Codex runs new hooks only after you trust them: type `/hooks` in the Codex CLI, or open **Settings** > **Hooks** in the Codex app. Turning it off removes the hooks again.
 
+## Second opinion
+
+Codex can review what Claude just changed, and Claude can review what Codex changed. It is off by default. Turn it on in the **Second opinion** submenu:
+
+| Option | Values | Default | What it does |
+|---|---|---|---|
+| **Codex reviews Claude** | Off, Ask, Auto | Off | When a Claude task in a git folder finishes, your Codex CLI reviews the change of that task. |
+| **Claude reviews Codex** | Off, Ask, Auto | Off | The same for Codex tasks, reviewed by your Claude Code. Needs **Watch Codex sessions**; macOS only. |
+| **Review effort** | Low, Medium, High, Max | Medium | How hard the reviewer thinks. Max is `xhigh` for Codex and `max` for Claude. |
+
+**Ask** shows `Review with Codex? · my-app` when a task finishes; click the pet to start the review. **Auto** starts it by itself, and sends the critical and important findings to Claude at once (minor ones wait for you). While it runs, the pet plays its review animation with `Codex is reviewing · my-app`. Then the bubble says `Codex: 3 issues`, `Codex: looks good` or `Codex: review failed`. A click opens the findings, sorted by severity with file and line, and the buttons **Send to Claude**, **Send important** and **Dismiss**. The findings go back as one prompt, and that fix is not reviewed again: one review per task. For a Codex session the findings are copied and the Codex thread opens.
+
+Only the change of the task is reviewed, never the conversation. Tamagent takes a snapshot of the folder when you send a prompt and another one when the task finishes, without touching your index, working tree, stash or history. It skips changes with fewer than 3 lines or only docs, images and lock files, sends at most 3000 changed lines and 512 KiB of code (and says when the review is partial), and never reviews the same diff twice. The reviewer runs read-only in the session folder, at most 15 minutes: Codex with its read-only sandbox, Claude in plan mode with only Read, Grep and Glob and no MCP servers. The compose panel also has **Ask Codex**, which sends your question to Codex in the folder of the current session and shows the answer.
+
+**Your own plans.** Tamagent runs your own Codex CLI (or the copy inside the ChatGPT app) and your own Claude Code, so each review uses your ChatGPT or Claude plan like any other task. Tamagent has no account and no API keys. The first time you turn a direction on, a dialog says what is sent where, and nothing is sent until you agree.
+
 ## Privacy and security
 
-- **Everything stays on your machine.** The only network request is the plugin's download of the app from GitHub Releases, over HTTPS.
+- **Everything stays on your machine.** The only network request is the plugin's download of the app from GitHub Releases, over HTTPS. With [Second opinion](#second-opinion) on, the diff of each finished task goes to your own Codex CLI or Claude Code, which send it, and any file of that folder the reviewer reads, to OpenAI or Anthropic for the review, like any task you run there. Your prompts and the conversation are never sent.
 - **A few fields, no prompts.** Claude Code gives each hook the full event, with your prompt or the tool input. `emit.sh` posts only the event name, the session id, the folder, the notification type and, for a stop failure, the kind of error such as `rate_limit`. The rest never leaves the script. The hooks module adds only when the session last did something, whether a tool runs and when a used-up limit resets. The app keeps these values in memory only.
 - **Loopback only.** The app listens on `127.0.0.1:47823`. It refuses any request with an `Origin` header, so web pages cannot talk to it, and any `Host` other than `127.0.0.1`, `localhost` or `[::1]`, which blocks DNS rebinding. A request without `Host` is accepted, since browsers always send one. Bodies over 64 KiB are refused.
 - **A token for the hooks.** At every start the app writes a new random token to `~/.tamagent/hook-header`, readable only by you: file mode 0600 on macOS, your user profile folder on Windows. `/hook`, `/config`, `/state` and `/outbox` answer 401 without it; only `/health` is open. The scripts hand the file to `curl`, so the token never shows in the process list. Other users on the machine cannot read your sessions, your compose text or send events.
-- **The pet cannot act on its own.** The hooks are async: Claude Code does not wait for them and does not read their output, so nothing can approve a tool. Text reaches a session only from the compose window, or as "Continue where you stopped." after a server error, when you click or turn on auto-continue. The hooks module submits it only from a reply that carries a second secret, `~/.tamagent/outbox-key`, which it reads from the file and never sends. Another program on the port cannot add text to a session.
-- **Minimal reading.** The app reads `~/.claude/sessions/*.json` (or `$CLAUDE_CONFIG_DIR/sessions`) and never the `*.key` files next to them. On macOS it counts only sessions whose process runs as you. It writes its own `settings.json`, the token and outbox key files and the webview's cache, with Launch at login a LaunchAgent (macOS) or a Run registry value (Windows), and with Watch Codex sessions `~/.tamagent/codex-hook.sh` and its hooks in `~/.codex/hooks.json`.
+- **The pet cannot act on its own.** The hooks are async: Claude Code does not wait for them and does not read their output, so nothing can approve a tool. Text reaches a session only from the compose window, as "Continue where you stopped." after a server error, when you click or turn on auto-continue, or as a review's findings, when you click Send or turn on Auto. The hooks module submits it only from a reply that carries a second secret, `~/.tamagent/outbox-key`, which it reads from the file and never sends. Another program on the port cannot add text to a session.
+- **Minimal reading.** The app reads `~/.claude/sessions/*.json` (or `$CLAUDE_CONFIG_DIR/sessions`) and never the `*.key` files next to them. On macOS it counts only sessions whose process runs as you. It writes its own `settings.json`, the token and outbox key files and the webview's cache, with Launch at login a LaunchAgent (macOS) or a Run registry value (Windows), with Watch Codex sessions `~/.tamagent/codex-hook.sh` and its hooks in `~/.codex/hooks.json`, and with Second opinion `~/.tamagent/reviews.json` (hashes of reviewed diffs and today's count) and git objects for the snapshots in the folder's own repository.
 - **No telemetry.** No analytics, no accounts, no update checks.
 - **Checked downloads.** The plugin checks the app against `SHA256SUMS` from the same release. That catches a broken download; it does not prove who published the release.
 
@@ -358,8 +375,8 @@ plugin/                           the Claude Code plugin
   scripts/emit.sh                 posts a hook event to the app
   scripts/start.sh                starts, downloads and configures the app
 app/                              the desktop app (Tauri 2)
-  src/                            the pet, compose and size windows: plain HTML, CSS and JS
-  src-tauri/src/                  Rust: server, sessions, pets, settings, window, menu, click routing, compose
+  src/                            the pet, compose, review and size windows: plain HTML, CSS and JS
+  src-tauri/src/                  Rust: server, sessions, pets, settings, window, menu, click routing, compose, second opinion
 pets/tama/                        the default pet (CC0), bundled with the app and built into it
 assets/brand/                     app icon, tray icons, tama.svg, palette
 tools/make_tama.py                draws Tama, the brand art and the previews
@@ -394,7 +411,7 @@ python3 tools/make_demo.py          # rebuild docs/media/demo.gif (Pillow)
 python3 tests/app/smoke.py app/src-tauri/target/debug/Tamagent   # after: cd app && npx tauri build --debug --no-bundle
 ```
 
-[app/README.md](app/README.md) has a smoke test against a built app on a spare port. CI runs the format check, clippy and the unit tests on macOS and Windows, then starts the real app there with `tests/app/smoke.py` (health, token, a fake session, hook events, settings), the plugin tests on macOS and Linux, `claude plugin validate`, and a check that fails on an em or en dash in any text file.
+[app/README.md](app/README.md) has a smoke test against a built app on a spare port. CI runs the format check, clippy and the unit tests on macOS and Windows, then starts the real app there with `tests/app/smoke.py` (health, token, a fake session, hook events, settings and, on macOS, a second opinion by a fake Codex in a temporary git repository), the plugin tests on macOS and Linux, `claude plugin validate`, and a check that fails on an em or en dash in any text file.
 
 To report a bug or propose a change, see [CONTRIBUTING.md](CONTRIBUTING.md).
 
