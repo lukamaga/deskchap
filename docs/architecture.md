@@ -61,7 +61,7 @@ The app listens on `127.0.0.1` only (`server.rs`, built on `tiny_http`).
 
 | Method and path | Token | Body | Answer |
 |---|---|---|---|
-| `GET /health` | not needed | none | `200 {"name":"tamagent","version":"0.4.0"}` |
+| `GET /health` | not needed | none | `200 {"name":"tamagent","version":"0.4.1"}` |
 | `POST /hook` | needed | `{"hook_event_name": "StopFailure", "session_id": "...", "cwd": "...", "notification_type": "...", "error": "..."}`: the fields `emit.sh` copies from the hook input, each only when present, `error` only for `StopFailure`. Codex events carry `agent` and `status` too, see [Watchdog](#watchdog) | `204`, empty body; `400` when the body is not JSON |
 | `POST /config` | needed | `{"pet": "tama", "size": 120, "show": "with-claude"}` | `204`; `400` when the body is not JSON |
 | `GET /state` | needed | none | `200` JSON for debugging and tests: `pet` (state, bubble, token), `petId`, `sessions` (each with its `review`, see [Second opinion](#second-opinion), and `snapshot`, true while a snapshot waits for the end of the task), `claudeRunning`, `visible`, `hiddenForNow`, `hitRects`, `settings`, `reviewsToday` |

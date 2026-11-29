@@ -337,7 +337,7 @@ To report a vulnerability, see [SECURITY.md](SECURITY.md).
 
    ```sh
    curl http://127.0.0.1:47823/health
-   # {"name":"tamagent","version":"0.4.0"}
+   # {"name":"tamagent","version":"0.4.1"}
    ```
 
    No answer: start a new Claude Code session, or start Tamagent by hand.
