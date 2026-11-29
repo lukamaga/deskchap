@@ -155,7 +155,7 @@ impl TempDir {
     fn new() -> Result<TempDir, String> {
         static NEXT: AtomicU64 = AtomicU64::new(0);
         let n = NEXT.fetch_add(1, Ordering::Relaxed);
-        let dir = std::env::temp_dir().join(format!("tamagent-review-{}-{n}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("deskchap-review-{}-{n}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).map_err(|e| format!("cannot make a temporary folder: {e}"))?;
         Ok(TempDir(dir))
@@ -178,13 +178,13 @@ fn command(program: &Path, folder: &Path) -> Command {
         cmd.env("PATH", p);
     }
     // A Claude Code started inside a session must not think it is nested.
-    cmd.env_remove("CLAUDECODE").env_remove("CLAUDE_CODE_ENTRYPOINT").env("TAMAGENT_URL", NOWHERE);
-    // Tamagent's own plugin runs in a Claude review too. Its start script finds
+    cmd.env_remove("CLAUDECODE").env_remove("CLAUDE_CODE_ENTRYPOINT").env("DESKCHAP_URL", NOWHERE);
+    // Deskchap's own plugin runs in a Claude review too. Its start script finds
     // no app at NOWHERE: it must not download one or reopen the running app,
     // which would show a hidden pet.
-    cmd.env("TAMAGENT_NO_DOWNLOAD", "1");
+    cmd.env("DESKCHAP_NO_DOWNLOAD", "1");
     #[cfg(unix)]
-    cmd.env("TAMAGENT_APP", "/usr/bin/true");
+    cmd.env("DESKCHAP_APP", "/usr/bin/true");
     cmd
 }
 
@@ -315,7 +315,7 @@ mod tests {
     #[test]
     fn finds_on_path_then_in_the_usual_folders() {
         use std::os::unix::fs::PermissionsExt;
-        let root = std::env::temp_dir().join(format!("tamagent-find-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("deskchap-find-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let (bin, home) = (root.join("bin"), root.join("home"));
         std::fs::create_dir_all(&bin).unwrap();
@@ -347,7 +347,7 @@ mod tests {
     #[test]
     fn finds_the_claude_inside_the_desktop_app() {
         use std::os::unix::fs::PermissionsExt;
-        let home = std::env::temp_dir().join(format!("tamagent-find-app-{}", std::process::id()));
+        let home = std::env::temp_dir().join(format!("deskchap-find-app-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&home);
         let base = home.join("Library/Application Support/Claude/claude-code");
         let mut made = Vec::new();
@@ -375,12 +375,12 @@ mod tests {
     #[test]
     fn runs_a_fake_codex_and_claude() {
         use std::os::unix::fs::PermissionsExt;
-        let root = std::env::temp_dir().join(format!("tamagent-fake-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("deskchap-fake-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).unwrap();
         let fake = root.join("codex");
         let script = format!(
-            "#!/bin/sh\nprintf '%s\\n' \"$@\" > '{log}'\ncat > '{log}.in'\necho \"$TAMAGENT_URL $TAMAGENT_APP $TAMAGENT_NO_DOWNLOAD\" > '{log}.url'\n\
+            "#!/bin/sh\nprintf '%s\\n' \"$@\" > '{log}'\ncat > '{log}.in'\necho \"$DESKCHAP_URL $DESKCHAP_APP $DESKCHAP_NO_DOWNLOAD\" > '{log}.url'\n\
              while [ $# -gt 0 ]; do [ \"$1\" = -o ] && out=$2; shift; done\nprintf '{{\"findings\":[]}}' > \"$out\"\n",
             log = root.join("log").display()
         );

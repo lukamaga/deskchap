@@ -156,7 +156,7 @@ fn open_window(app: &AppHandle, dictate: bool, at: Option<Anchor>) {
                 .visible_on_all_workspaces(true)
                 .skip_taskbar(true)
                 .focused(true)
-                .initialization_script(format!("window.__TAMAGENT_COMPOSE__ = {options};"));
+                .initialization_script(format!("window.__DESKCHAP_COMPOSE__ = {options};"));
             // Logical position on the pet's display, so the window opens there.
             let builder = match place {
                 Some(p) => {
@@ -181,7 +181,7 @@ fn open_window(app: &AppHandle, dictate: bool, at: Option<Anchor>) {
                     w
                 }
                 Err(e) => {
-                    eprintln!("tamagent: cannot open the compose window: {e}");
+                    eprintln!("deskchap: cannot open the compose window: {e}");
                     *place_lock() = None;
                     front::forget();
                     return;
@@ -319,7 +319,7 @@ fn send_to_new_session(app: &AppHandle, text: String) -> Result<(), String> {
         // The Claude app takes the keyboard; do not give it back to the app before.
         Ok(()) => front::forget(),
         Err(e) => {
-            eprintln!("tamagent: cannot open a new session: {e}");
+            eprintln!("deskchap: cannot open a new session: {e}");
             copy(&text)?;
             show_note(app, t.copied.to_string());
         }
@@ -397,7 +397,7 @@ mod front {
 
     /// Remembers the frontmost app, on open and whenever the window gets the
     /// keyboard, so a window left open while the user worked elsewhere goes back
-    /// to the app they came from last. Once Tamagent is frontmost, the app before
+    /// to the app they came from last. Once Deskchap is frontmost, the app before
     /// it still owns the menu bar, since an accessory app does not take it. Keeps
     /// the last one when neither is another app.
     pub fn remember() {
@@ -415,7 +415,7 @@ mod front {
         previous().take();
     }
 
-    /// Activates the remembered app, only while Tamagent is still the active app:
+    /// Activates the remembered app, only while Deskchap is still the active app:
     /// a click into another app closes the window too, and that app keeps the keyboard.
     pub fn restore() {
         let Some(app) = previous().take() else { return };

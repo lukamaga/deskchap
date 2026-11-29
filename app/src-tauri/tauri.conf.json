@@ -1,9 +1,9 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Tamagent",
-  "mainBinaryName": "Tamagent",
-  "version": "0.4.1",
-  "identifier": "com.lukamaga.tamagent",
+  "productName": "Deskchap",
+  "mainBinaryName": "Deskchap",
+  "version": "1.0.0",
+  "identifier": "com.lukamaga.deskchap",
   "build": {
     "frontendDist": "../src"
   },

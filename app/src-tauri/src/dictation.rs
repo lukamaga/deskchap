@@ -15,7 +15,7 @@ pub fn start(_window: &WebviewWindow) {
     let app = NSApplication::sharedApplication(mtm);
     let handled = unsafe { app.sendAction_to_from(sel!(startDictation:), None, None) };
     if !handled {
-        eprintln!("tamagent: dictation did not start");
+        eprintln!("deskchap: dictation did not start");
     }
 }
 
@@ -29,7 +29,7 @@ pub fn start(window: &WebviewWindow) {
     use windows_sys::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
     let front = unsafe { GetForegroundWindow() } as isize;
     if !window.hwnd().is_ok_and(|h| h.0 as isize == front) {
-        eprintln!("tamagent: dictation did not start, the compose window is not in front");
+        eprintln!("deskchap: dictation did not start, the compose window is not in front");
         return;
     }
     const VK_H: u16 = 0x48;
@@ -40,7 +40,7 @@ pub fn start(window: &WebviewWindow) {
     let inputs = [key(VK_LWIN, 0), key(VK_H, 0), key(VK_H, KEYEVENTF_KEYUP), key(VK_LWIN, KEYEVENTF_KEYUP)];
     let sent = unsafe { SendInput(inputs.len() as u32, inputs.as_ptr(), std::mem::size_of::<INPUT>() as i32) };
     if sent as usize != inputs.len() {
-        eprintln!("tamagent: dictation did not start");
+        eprintln!("deskchap: dictation did not start");
     }
 }
 

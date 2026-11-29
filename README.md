@@ -1,14 +1,14 @@
 <p align="center">
-  <img src="docs/media/banner.svg" alt="tamagent: a desktop pet for Claude Code. Tama, a pixel-art egg with a sprout, stands under a bubble that says Done · my-app." width="100%">
+  <img src="docs/media/banner.svg" alt="deskchap: a desktop pet for Claude Code. Chap, a small pixel-art robot with an orange and a black antenna ear, stands under a bubble that says Done · my-app." width="100%">
 </p>
 
 <p align="center">
   <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-yellow"></a>
-  <img alt="Platforms: macOS and Windows" src="https://img.shields.io/badge/platform-macOS%20%7C%20Windows-8B5A7C">
+  <img alt="Platforms: macOS and Windows" src="https://img.shields.io/badge/platform-macOS%20%7C%20Windows-3B4252">
   <img alt="Claude Code plugin" src="https://img.shields.io/badge/Claude%20Code-plugin-D97757">
   <img alt="Tauri 2" src="https://img.shields.io/badge/Tauri-2-24C8DB?logo=tauri&logoColor=white">
   <img alt="Rust 1.90 or later" src="https://img.shields.io/badge/Rust-1.90%2B-B7410E?logo=rust&logoColor=white">
-  <a href="https://github.com/lukamaga/tamagent/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/lukamaga/tamagent/actions/workflows/ci.yml/badge.svg"></a>
+  <a href="https://github.com/lukamaga/deskchap/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/lukamaga/deskchap/actions/workflows/ci.yml/badge.svg"></a>
 </p>
 
 <p align="center">
@@ -31,16 +31,16 @@
 </p>
 
 <p align="center">
-  <img src="docs/media/demo.gif" alt="Tama next to a terminal with two Claude Code sessions. It waves when my-app starts, works while Claude works, shows Needs you · my-app at a permission prompt and Done · my-app when the turn ends, follows the cursor with its eyes, and after a click shows Failed · api when the api session fails." width="720">
+  <img src="docs/media/demo.gif" alt="Chap next to a terminal with two Claude Code sessions. It waves when my-app starts, works while Claude works, shows Needs you · my-app at a permission prompt and Done · my-app when the turn ends, follows the cursor with its eyes, and after a click shows Failed · api when the api session fails." width="720">
 </p>
 
 ## Overview
 
-Tamagent is a desktop pet for Claude Code on macOS and Windows. It sits on top of your other windows, and its animation and a small bubble tell you what your sessions are doing: working, waiting for you, done or failed. It knows every interactive Claude Code session you run, in a terminal, in the Claude desktop app or in VS Code, and a click opens the one that needs you.
+Deskchap is a desktop pet for Claude Code on macOS and Windows. It sits on top of your other windows, and its animation and a small bubble tell you what your sessions are doing: working, waiting for you, done or failed. It knows every interactive Claude Code session you run, in a terminal, in the Claude desktop app or in VS Code, and a click opens the one that needs you.
 
 It has two parts. A Claude Code plugin sends hook events to the app and installs the app on first use. The app, built with Tauri 2, combines those events with the session list that Claude Code keeps in `~/.claude/sessions` and draws the pet.
 
-Five pets ship with Tamagent, all drawn for this project and released under CC0: Tama (the default), Pip, Puff, Byte and Smoky. You can add your own; pets made with Create pet in Codex work too.
+Six pets ship with Deskchap, all drawn for this project: Chap (the default), Tama, Pip, Puff, Byte and Smoky. You can add your own; pets made with Create pet in Codex work too.
 
 ## What it can do
 
@@ -80,7 +80,7 @@ Five pets ship with Tamagent, all drawn for this project and released under CC0:
 
 | | |
 |---|---|
-| **Five pets and your own** | Tama, Pip, Puff, Byte and Smoky are built in. Add your own, including pets made with Create pet in Codex. Version 2 pets follow the cursor with their eyes. |
+| **Six pets and your own** | Chap, Tama, Pip, Puff, Byte and Smoky are built in. Add your own, including pets made with Create pet in Codex. Version 2 pets follow the cursor with their eyes. |
 | **Stays out of the way** | Transparent, always on top, not in the Dock or taskbar, never takes focus. Drag it anywhere; it remembers the spot. By default it shows only while Claude runs. |
 | **Light** | About 1 percent of one CPU core and about 70 MB of memory while it idles. |
 | **Acts only when you ask** | The hooks are async, so Claude Code never waits for the pet. The pet cannot approve a tool. It sends text only when you write to it, or when you turned on auto-continue or Second opinion Auto. |
@@ -91,11 +91,11 @@ Five pets ship with Tamagent, all drawn for this project and released under CC0:
 
 ```mermaid
 flowchart LR
-    CC["Claude Code<br/>terminal, desktop app, VS Code"] -- "hook events, async" --> PLUGIN["Tamagent plugin<br/>emit.sh, start.sh"]
-    PLUGIN -- "POST /hook, POST /config" --> APP["Tamagent app<br/>127.0.0.1:47823"]
+    CC["Claude Code<br/>terminal, desktop app, VS Code"] -- "hook events, async" --> PLUGIN["Deskchap plugin<br/>emit.sh, start.sh"]
+    PLUGIN -- "POST /hook, POST /config" --> APP["Deskchap app<br/>127.0.0.1:47823"]
     CC -- "writes" --> REG["session registry<br/>~/.claude/sessions"]
     REG -- "read every second" --> APP
-    PETS["~/.tamagent/pets<br/>~/.codex/pets<br/>Tama"] --> APP
+    PETS["~/.deskchap/pets<br/>~/.codex/pets<br/>built-in pets"] --> APP
     APP --> PET["pet window<br/>animation and bubble"]
     PET -- "click" --> OPEN["claude:// link, vscode:// link<br/>or terminal window"]
 ```
@@ -119,44 +119,44 @@ You need:
 Install the plugin from a terminal:
 
 ```sh
-claude plugin marketplace add lukamaga/tamagent
-claude plugin install tamagent@tamagent
+claude plugin marketplace add lukamaga/deskchap
+claude plugin install deskchap@deskchap
 ```
 
-Or in the Claude desktop app: click **+**, then **Plugins** > **Add marketplace**, enter `lukamaga/tamagent` and install **Tamagent**.
+Or in the Claude desktop app: click **+**, then **Plugins** > **Add marketplace**, enter `lukamaga/deskchap` and install **Deskchap**.
 
-Then start a new Claude Code session. The plugin downloads the app for your system from [GitHub Releases](https://github.com/lukamaga/tamagent/releases), checks its SHA-256 against the release's `SHA256SUMS`, installs it and starts it:
+Then start a new Claude Code session. The plugin downloads the app for your system from [GitHub Releases](https://github.com/lukamaga/deskchap/releases), checks its SHA-256 against the release's `SHA256SUMS`, installs it and starts it:
 
 | System | Installed to |
 |---|---|
-| macOS | `~/Applications/Tamagent.app` |
-| Windows | `%LOCALAPPDATA%\Programs\Tamagent\Tamagent.exe` |
+| macOS | `~/Applications/Deskchap.app` |
+| Windows | `%LOCALAPPDATA%\Programs\Deskchap\Deskchap.exe` |
 
 The pet appears in the bottom right corner of your main display. Drag it anywhere; it remembers the place.
 
 ### Install the app by hand
 
-Download the app from [Releases](https://github.com/lukamaga/tamagent/releases) if you prefer to install it yourself. The plugin uses an app that already runs or is installed (on macOS in `/Applications` or `~/Applications`, on Windows where the setup or the plugin put it), and then downloads nothing.
+Download the app from [Releases](https://github.com/lukamaga/deskchap/releases) if you prefer to install it yourself. The plugin uses an app that already runs or is installed (on macOS in `/Applications` or `~/Applications`, on Windows where the setup or the plugin put it), and then downloads nothing.
 
-**macOS.** Open `Tamagent-macos-universal.dmg` and drag Tamagent to Applications. The app is signed ad hoc and not notarized, so macOS blocks the first start of a copy downloaded with a browser. Right-click Tamagent and choose **Open** once (on macOS 15 and later: **System Settings** > **Privacy & Security** > **Open Anyway**), or remove the quarantine flag:
+**macOS.** Open `Deskchap-macos-universal.dmg` and drag Deskchap to Applications. The app is signed ad hoc and not notarized, so macOS blocks the first start of a copy downloaded with a browser. Right-click Deskchap and choose **Open** once (on macOS 15 and later: **System Settings** > **Privacy & Security** > **Open Anyway**), or remove the quarantine flag:
 
 ```sh
-xattr -dr com.apple.quarantine /Applications/Tamagent.app
+xattr -dr com.apple.quarantine /Applications/Deskchap.app
 ```
 
 The plugin's own download does not need this step.
 
-**Windows.** Run `Tamagent-windows-x64-setup.exe`. It installs for your user only, without admin rights. The app is not signed, so SmartScreen may show "Windows protected your PC": click **More info**, then **Run anyway**. The setup installs to `%LOCALAPPDATA%\Tamagent`, where the plugin also looks, so the plugin starts this copy and downloads nothing.
+**Windows.** Run `Deskchap-windows-x64-setup.exe`. It installs for your user only, without admin rights. The app is not signed, so SmartScreen may show "Windows protected your PC": click **More info**, then **Run anyway**. The setup installs to `%LOCALAPPDATA%\Deskchap`, where the plugin also looks, so the plugin starts this copy and downloads nothing.
 
 ## Settings
 
 ### In Claude Code
 
-Run `/config` and look for the Tamagent rows:
+Run `/config` and look for the Deskchap rows:
 
 | Setting | Values | Default |
 |---|---|---|
-| **Pet** (`pet`) | a pet id, for example `tama`; empty picks one for you | empty |
+| **Pet** (`pet`) | a pet id, for example `chap`; empty picks one for you | empty |
 | **Size** (`size`) | pet width in pixels, 48 to 320 | 120 |
 | **Show** (`show`) | `with-claude` or `always` | `with-claude` |
 
@@ -164,7 +164,7 @@ The plugin sends the settings to the app when a session starts, so a change show
 
 ### In the menu
 
-Right-click the pet, or click the Tamagent icon in the menu bar (macOS) or the system tray (Windows):
+Right-click the pet, or click the Deskchap icon in the menu bar (macOS) or the system tray (Windows):
 
 | Item | What it does |
 |---|---|
@@ -175,9 +175,9 @@ Right-click the pet, or click the Tamagent icon in the menu bar (macOS) or the s
 | **Show** | With Claude or Always. |
 | **Watchdog** | Stuck alert, auto-continue after server errors, the waiting reminder and Codex sessions. See [Watchdog](#watchdog). |
 | **Second opinion** | Codex reviews Claude's work, Claude reviews Codex's work, the review effort and how many reviews ran today. See [Second opinion](#second-opinion). |
-| **Launch at login** | Starts Tamagent when you log in. |
-| **Hide for now** | Hides the pet until its state changes. While it is hidden, the item reads **Show pet**. Opening Tamagent again (Spotlight, Finder or Launchpad on macOS, the Start menu on Windows) also shows it. |
-| **Quit Tamagent** | Quits the app. The next session start launches it again. |
+| **Launch at login** | Starts Deskchap when you log in. |
+| **Hide for now** | Hides the pet until its state changes. While it is hidden, the item reads **Show pet**. Opening Deskchap again (Spotlight, Finder or Launchpad on macOS, the Start menu on Windows) also shows it. |
+| **Quit Deskchap** | Quits the app. The next session start launches it again. |
 
 The menu, the bubble and the size window are in English.
 
@@ -220,25 +220,28 @@ The pet opens an app only when exactly one installed app fits. When it is not su
 ## Pets
 
 <p align="center">
-  <img src="docs/media/pets.png" alt="The five pets that ship with Tamagent in five states: idle, needs you, working, failed and done. Tama is an egg with a sprout, Pip a coral octopus with a heart light, Puff a pufferfish that puffs up when something fails, Byte a retro computer whose screen shows what it is doing, Smoky a Russian Blue cat that types on a tiny keyboard." width="100%">
+  <img src="docs/media/pets.png" alt="The six pets that ship with Deskchap in five states: idle, needs you, working, failed and done. Chap is a small robot whose antenna ears show how it feels, Tama an egg with a sprout, Pip a coral octopus with a heart light, Puff a pufferfish that puffs up when something fails, Byte a retro computer whose screen shows what it is doing, Smoky a Russian Blue cat that types on a tiny keyboard." width="100%">
 </p>
 
 | Pet | What it is |
 |---|---|
-| **Tama** (default) | A just-hatched egg with a sprout. Its lid lifts and glows while it works. |
+| **Chap** (default) | A small gunmetal robot with blue eyes and a heart that glows. Its antenna ears, one orange and one black, stand up when it is happy; the black one bends when it needs you and both droop when something fails. |
+| **Tama** | A just-hatched egg with a sprout. Its lid lifts and glows while it works. |
 | **Pip** | A coral octopus with a heart light that pulses while it works. |
 | **Puff** | A pufferfish that blows bubbles while it works and puffs up with spikes when something fails. |
 | **Byte** | A tiny retro computer. Its screen shows code while it works, a question mark when it needs you and a check mark when it is done. |
 | **Smoky** | A Russian Blue cat with green eyes. It types on a tiny keyboard while it works and gives a slow happy blink when it is done. |
 
-Choose one in the **Pet** menu, or set **Pet** in `/config` to `tama`, `pip`, `puff`, `byte` or `smoky`. All five are built into the app, so they work right after install on macOS and Windows. Each one comes from a script in [`tools/`](tools) (`make_tama.py`, `make_pip.py`, `make_puff.py`, `make_byte.py`, `make_smoky.py`), so you can change it and rebuild it.
+Choose one in the **Pet** menu, or set **Pet** in `/config` to `chap`, `tama`, `pip`, `puff`, `byte` or `smoky`. All six are built into the app, so they work right after install on macOS and Windows. Each one comes from a script in [`tools/`](tools) (`make_chap.py`, `make_tama.py`, `make_pip.py`, `make_puff.py`, `make_byte.py`, `make_smoky.py`), so you can rebuild it.
+
+Chap is under [CC BY-NC-ND 4.0](pets/chap/LICENSE.md): you can use it and share it unchanged with credit, but not commercially and not in changed versions. Tama, Pip, Puff, Byte and Smoky are under CC BY 4.0: you can use and change them, also commercially, with credit. See [License](#license).
 
 ## Your own pet
 
-- **From Codex.** Pets you make with Create pet in Codex are saved in `~/.codex/pets`. Tamagent picks them up automatically.
-- **Your own folder.** Put a pet folder (`pet.json` and a sprite sheet) in `~/.tamagent/pets/`.
+- **From Codex.** Pets you make with Create pet in Codex are saved in `~/.codex/pets`. Deskchap picks them up automatically.
+- **Your own folder.** Put a pet folder (`pet.json` and a sprite sheet) in `~/.deskchap/pets/`.
 
-New pets appear in the **Pet** menu within 15 seconds. Choose one there or set **Pet** in `/config`. Without a choice, Tamagent takes the first pet in `~/.tamagent/pets`, else the first in `~/.codex/pets`, else Tama.
+New pets appear in the **Pet** menu within 15 seconds. Choose one there or set **Pet** in `/config`. Without a choice, Deskchap takes the first pet in `~/.deskchap/pets`, else the first in `~/.codex/pets`, else Chap.
 
 [docs/pets.md](docs/pets.md) explains the format: versions 1 and 2, the rows, frames and durations, the 16 look directions, the `pixelArt` flag and how to make a pet with Codex or by hand. Use only art you have the rights to, and do not redistribute the built-in pets that come with Codex.
 
@@ -248,11 +251,11 @@ The pet shows one state for all sessions. The first row that applies wins:
 
 | | State | When | Bubble |
 |:---:|---|---|---|
-| <img src="docs/media/tama-waiting.gif" width="64" alt="Tama waiting, a question mark above its head"> | **Waiting** | a session asks for a permission, a choice or an answer | `Needs you · my-app` |
-| <img src="docs/media/tama-running.gif" width="64" alt="Tama working, its lid lifting with a glow inside"> | **Working** | a session is working | none |
-| <img src="docs/media/tama-failed.gif" width="64" alt="Tama after a failure, its crack glowing red"> | **Failed** | a turn ended with an error, and you have not opened that session since | `Failed · api` |
-| <img src="docs/media/tama-review.gif" width="64" alt="Tama reviewing, then smiling with a sparkle"> | **Done** | a turn finished, and you have not opened that session since | `Done · my-app` |
-| <img src="docs/media/tama-idle.gif" width="64" alt="Tama idle, breathing and blinking"> | **Idle** | nothing to report | none |
+| <img src="docs/media/chap-waiting.gif" width="64" alt="Chap waiting, its black antenna ear bent towards a question mark"> | **Waiting** | a session asks for a permission, a choice or an answer | `Needs you · my-app` |
+| <img src="docs/media/chap-running.gif" width="64" alt="Chap working, its eyes scanning and signal sparks blinking at its ear tips"> | **Working** | a session is working | none |
+| <img src="docs/media/chap-failed.gif" width="64" alt="Chap after a failure: a spark, its ears drop, its heart goes dark and smoke rises"> | **Failed** | a turn ended with an error, and you have not opened that session since | `Failed · api` |
+| <img src="docs/media/chap-review.gif" width="64" alt="Chap reviewing line by line, then smiling with a sparkle"> | **Done** | a turn finished, and you have not opened that session since | `Done · my-app` |
+| <img src="docs/media/chap-idle.gif" width="64" alt="Chap idle, blinking, its heart beating"> | **Idle** | nothing to report | none |
 
 - The bubble names the session: its name, or the name of its folder. When more than one session is waiting, failed or done, it adds the number of the others, for example `Needs you · my-app +2`.
 - Failed and Done play 3 loops, then the pet idles while the bubble stays. The bubble goes away when you open that session from the pet, when the session works again, or after 30 minutes.
@@ -296,7 +299,7 @@ A failed turn shows why: `Limit · my-app` (with `resets 15:00` when the reset t
 
 It tries them in order, at most three, for the current turn only. Login, billing and rate limit errors never switch. See [Fallback model chains](https://code.claude.com/docs/en/model-config#fallback-model-chains).
 
-**Codex trust step.** Turning on **Watch Codex sessions** asks first, then adds Tamagent's hooks to `~/.codex/hooks.json` and keeps a backup. The hooks send only the event name, the session id, the folder and a status. Codex runs new hooks only after you trust them: type `/hooks` in the Codex CLI, or open **Settings** > **Hooks** in the Codex app. Turning it off removes the hooks again.
+**Codex trust step.** Turning on **Watch Codex sessions** asks first, then adds Deskchap's hooks to `~/.codex/hooks.json` and keeps a backup. The hooks send only the event name, the session id, the folder and a status. Codex runs new hooks only after you trust them: type `/hooks` in the Codex CLI, or open **Settings** > **Hooks** in the Codex app. Turning it off removes the hooks again.
 
 ## Second opinion
 
@@ -310,18 +313,18 @@ Codex can review what Claude just changed, and Claude can review what Codex chan
 
 **Ask** shows `Review with Codex? · my-app` when a task finishes; click the pet to start the review. **Auto** starts it by itself, and sends the critical and important findings to Claude at once (minor ones wait for you). While it runs, the pet plays its review animation with `Codex is reviewing · my-app`. Then the bubble says `Codex: 3 issues`, `Codex: looks good` or `Codex: review failed`. A click opens the findings, sorted by severity with file and line, and the buttons **Send to Claude**, **Send important** and **Dismiss**. The findings go back as one prompt, and that fix is not reviewed again: one review per task. For a Codex session the findings are copied and the Codex thread opens.
 
-Only the change of the task is reviewed, never the conversation. Tamagent takes a snapshot of the folder when you send a prompt and another one when the task finishes, without touching your index, working tree, stash or history. It skips changes with fewer than 3 lines or only docs, images and lock files, sends at most 3000 changed lines and 512 KiB of code (and says when the review is partial), and never reviews the same diff twice. The reviewer runs read-only in the session folder, at most 15 minutes: Codex with its read-only sandbox, Claude in plan mode with only Read, Grep and Glob and no MCP servers. The compose panel also has **Ask Codex**, which sends your question to Codex in the folder of the current session and shows the answer.
+Only the change of the task is reviewed, never the conversation. Deskchap takes a snapshot of the folder when you send a prompt and another one when the task finishes, without touching your index, working tree, stash or history. It skips changes with fewer than 3 lines or only docs, images and lock files, sends at most 3000 changed lines and 512 KiB of code (and says when the review is partial), and never reviews the same diff twice. The reviewer runs read-only in the session folder, at most 15 minutes: Codex with its read-only sandbox, Claude in plan mode with only Read, Grep and Glob and no MCP servers. The compose panel also has **Ask Codex**, which sends your question to Codex in the folder of the current session and shows the answer.
 
-**Your own plans.** Tamagent runs your own Codex CLI (or the copy inside the ChatGPT app) and your own Claude Code, so each review uses your ChatGPT or Claude plan like any other task. Tamagent has no account and no API keys. The first time you turn a direction on, a dialog says what is sent where, and nothing is sent until you agree.
+**Your own plans.** Deskchap runs your own Codex CLI (or the copy inside the ChatGPT app) and your own Claude Code, so each review uses your ChatGPT or Claude plan like any other task. Deskchap has no account and no API keys. The first time you turn a direction on, a dialog says what is sent where, and nothing is sent until you agree.
 
 ## Privacy and security
 
 - **Everything stays on your machine.** The only network request is the plugin's download of the app from GitHub Releases, over HTTPS. With [Second opinion](#second-opinion) on, the diff of each finished task goes to your own Codex CLI or Claude Code, which send it, and any file of that folder the reviewer reads, to OpenAI or Anthropic for the review, like any task you run there. Your prompts and the conversation are never sent.
 - **A few fields, no prompts.** Claude Code gives each hook the full event, with your prompt or the tool input. `emit.sh` posts only the event name, the session id, the folder, the notification type and, for a stop failure, the kind of error such as `rate_limit`. The rest never leaves the script. The hooks module adds only when the session last did something, whether a tool runs and when a used-up limit resets. The app keeps these values in memory only.
 - **Loopback only.** The app listens on `127.0.0.1:47823`. It refuses any request with an `Origin` header, so web pages cannot talk to it, and any `Host` other than `127.0.0.1`, `localhost` or `[::1]`, which blocks DNS rebinding. A request without `Host` is accepted, since browsers always send one. Bodies over 64 KiB are refused.
-- **A token for the hooks.** At every start the app writes a new random token to `~/.tamagent/hook-header`, readable only by you: file mode 0600 on macOS, your user profile folder on Windows. `/hook`, `/config`, `/state` and `/outbox` answer 401 without it; only `/health` is open. The scripts hand the file to `curl`, so the token never shows in the process list. Other users on the machine cannot read your sessions, your compose text or send events.
-- **The pet cannot act on its own.** The hooks are async: Claude Code does not wait for them and does not read their output, so nothing can approve a tool. Text reaches a session only from the compose window, as "Continue where you stopped." after a server error, when you click or turn on auto-continue, or as a review's findings, when you click Send or turn on Auto. The hooks module submits it only from a reply that carries a second secret, `~/.tamagent/outbox-key`, which it reads from the file and never sends. Another program on the port cannot add text to a session.
-- **Minimal reading.** The app reads `~/.claude/sessions/*.json` (or `$CLAUDE_CONFIG_DIR/sessions`) and never the `*.key` files next to them. On macOS it counts only sessions whose process runs as you. It writes its own `settings.json`, the token and outbox key files and the webview's cache, with Launch at login a LaunchAgent (macOS) or a Run registry value (Windows), with Watch Codex sessions `~/.tamagent/codex-hook.sh` (`codex-hook.ps1` on Windows) and its hooks in `~/.codex/hooks.json`, and with Second opinion `~/.tamagent/reviews.json` (hashes of reviewed diffs and today's count) and git objects for the snapshots in the folder's own repository.
+- **A token for the hooks.** At every start the app writes a new random token to `~/.deskchap/hook-header`, readable only by you: file mode 0600 on macOS, your user profile folder on Windows. `/hook`, `/config`, `/state` and `/outbox` answer 401 without it; only `/health` is open. The scripts hand the file to `curl`, so the token never shows in the process list. Other users on the machine cannot read your sessions, your compose text or send events.
+- **The pet cannot act on its own.** The hooks are async: Claude Code does not wait for them and does not read their output, so nothing can approve a tool. Text reaches a session only from the compose window, as "Continue where you stopped." after a server error, when you click or turn on auto-continue, or as a review's findings, when you click Send or turn on Auto. The hooks module submits it only from a reply that carries a second secret, `~/.deskchap/outbox-key`, which it reads from the file and never sends. Another program on the port cannot add text to a session.
+- **Minimal reading.** The app reads `~/.claude/sessions/*.json` (or `$CLAUDE_CONFIG_DIR/sessions`) and never the `*.key` files next to them. On macOS it counts only sessions whose process runs as you. It writes its own `settings.json`, the token and outbox key files and the webview's cache, with Launch at login a LaunchAgent (macOS) or a Run registry value (Windows), with Watch Codex sessions `~/.deskchap/codex-hook.sh` (`codex-hook.ps1` on Windows) and its hooks in `~/.codex/hooks.json`, and with Second opinion `~/.deskchap/reviews.json` (hashes of reviewed diffs and today's count) and git objects for the snapshots in the folder's own repository.
 - **No telemetry.** No analytics, no accounts, no update checks.
 - **Checked downloads.** The plugin checks the app against `SHA256SUMS` from the same release. That catches a broken download; it does not prove who published the release.
 
@@ -337,22 +340,22 @@ To report a vulnerability, see [SECURITY.md](SECURITY.md).
 
    ```sh
    curl http://127.0.0.1:47823/health
-   # {"name":"tamagent","version":"0.4.1"}
+   # {"name":"deskchap","version":"1.0.0"}
    ```
 
-   No answer: start a new Claude Code session, or start Tamagent by hand.
+   No answer: start a new Claude Code session, or start Deskchap by hand.
 2. Check the Claude Code version with `claude --version`. You need 2.1.271 or later.
 3. With **Show** set to With Claude, the pet hides while Claude is not running. Choose **Show** > **Always** from the menu bar or tray icon to test.
-4. If you chose **Hide for now**, choose **Show pet** from the menu bar or tray icon, or open Tamagent again from Spotlight (macOS) or the Start menu (Windows).
-5. On a MacBook with a notch, macOS hides menu bar icons that do not fit next to the notch, so the Tamagent icon can be out of sight. Open Tamagent from Spotlight to show the pet, and right-click the pet for the full menu.
-5. On Windows, Claude Code must run hooks with Git Bash (Git for Windows). Without it, the hooks fail without an error, and the pet gets no events.
-6. The plugin tries a download at most once an hour. To try again sooner, delete the file `last-download-attempt` in the plugin's data folder under `~/.claude/plugins/data/`.
-7. This shows the sessions the app sees and the state it picked. Without the token header it answers 401.
+4. If you chose **Hide for now**, choose **Show pet** from the menu bar or tray icon, or open Deskchap again from Spotlight (macOS) or the Start menu (Windows).
+5. On a MacBook with a notch, macOS hides menu bar icons that do not fit next to the notch, so the Deskchap icon can be out of sight. Open Deskchap from Spotlight to show the pet, and right-click the pet for the full menu.
+6. On Windows, Claude Code must run hooks with Git Bash (Git for Windows). Without it, the hooks fail without an error, and the pet gets no events.
+7. The plugin tries a download at most once an hour. To try again sooner, delete the file `last-download-attempt` in the plugin's data folder under `~/.claude/plugins/data/`.
+8. This shows the sessions the app sees and the state it picked. Without the token header it answers 401.
 
    ```sh
-   curl -H @"$HOME/.tamagent/hook-header" http://127.0.0.1:47823/state
+   curl -H @"$HOME/.deskchap/hook-header" http://127.0.0.1:47823/state
    # Windows PowerShell:
-   # curl.exe -H "@$env:USERPROFILE\.tamagent\hook-header" http://127.0.0.1:47823/state
+   # curl.exe -H "@$env:USERPROFILE\.deskchap\hook-header" http://127.0.0.1:47823/state
    ```
 
 </details>
@@ -361,7 +364,7 @@ To report a vulnerability, see [SECURITY.md](SECURITY.md).
 <summary><b>The wrong pet shows up</b></summary>
 <br>
 
-Tamagent shows the pet set in `/config` or the menu, else the first pet in `~/.tamagent/pets`, else the first in `~/.codex/pets`, else Tama. Choose the pet in the **Pet** menu. A pet whose sheet does not match its version is skipped; [docs/pets.md](docs/pets.md#make-a-pet) shows how to see why.
+Deskchap shows the pet set in `/config` or the menu, else the first pet in `~/.deskchap/pets`, else the first in `~/.codex/pets`, else Chap. Choose the pet in the **Pet** menu. A pet whose sheet does not match its version is skipped; [docs/pets.md](docs/pets.md#make-a-pet) shows how to see why.
 
 </details>
 
@@ -369,16 +372,16 @@ Tamagent shows the pet set in `/config` or the menu, else the first pet in `~/.t
 <summary><b>Uninstall</b></summary>
 <br>
 
-1. Turn off **Launch at login** in the pet's menu, then choose **Quit Tamagent**.
+1. Turn off **Launch at login** in the pet's menu, then choose **Quit Deskchap**.
 2. Remove the plugin, and the marketplace if you like:
 
    ```sh
-   claude plugin uninstall tamagent@tamagent
-   claude plugin marketplace remove tamagent
+   claude plugin uninstall deskchap@deskchap
+   claude plugin marketplace remove deskchap
    ```
 
-3. Delete the app: `~/Applications/Tamagent.app` (or `/Applications/Tamagent.app`) on macOS, `%LOCALAPPDATA%\Programs\Tamagent` on Windows, or uninstall it in Windows Settings if you used the setup.
-4. Turn off Launch at login in the menu first if you turned it on. Then delete `~/.tamagent` and the app's folders: `~/Library/Application Support/com.lukamaga.tamagent`, `~/Library/Caches/com.lukamaga.tamagent` and `~/Library/WebKit/com.lukamaga.tamagent` on macOS, `%APPDATA%\com.lukamaga.tamagent` and `%LOCALAPPDATA%\com.lukamaga.tamagent` on Windows.
+3. Delete the app: `~/Applications/Deskchap.app` (or `/Applications/Deskchap.app`) on macOS, `%LOCALAPPDATA%\Programs\Deskchap` on Windows, or uninstall it in Windows Settings if you used the setup.
+4. Turn off Launch at login in the menu first if you turned it on. Then delete `~/.deskchap` and the app's folders: `~/Library/Application Support/com.lukamaga.deskchap`, `~/Library/Caches/com.lukamaga.deskchap` and `~/Library/WebKit/com.lukamaga.deskchap` on macOS, `%APPDATA%\com.lukamaga.deskchap` and `%LOCALAPPDATA%\com.lukamaga.deskchap` on Windows.
 
 </details>
 
@@ -387,10 +390,10 @@ Tamagent shows the pet set in `/config` or the menu, else the first pet in `~/.t
 You need Node 20, Rust 1.90 or later (Tauri 2.12 needs it) and, on macOS, the Xcode command line tools.
 
 ```sh
-git clone https://github.com/lukamaga/tamagent.git
-cd tamagent/app
+git clone https://github.com/lukamaga/deskchap.git
+cd deskchap/app
 npm ci
-npx tauri build --bundles app     # macOS: src-tauri/target/release/bundle/macos/Tamagent.app
+npx tauri build --bundles app     # macOS: src-tauri/target/release/bundle/macos/Deskchap.app
 npx tauri build --bundles nsis    # Windows: src-tauri/target/release/bundle/nsis/
 ```
 
@@ -405,7 +408,7 @@ npx tauri build --target universal-apple-darwin --bundles app,dmg
 To try the plugin from the checkout with your own build, from the repository root:
 
 ```sh
-TAMAGENT_APP="$PWD/app/src-tauri/target/release/bundle/macos/Tamagent.app" claude --plugin-dir ./plugin
+DESKCHAP_APP="$PWD/app/src-tauri/target/release/bundle/macos/Deskchap.app" claude --plugin-dir ./plugin
 ```
 
 ## Project layout
@@ -421,9 +424,11 @@ plugin/                           the Claude Code plugin
 app/                              the desktop app (Tauri 2)
   src/                            the pet, compose, review and size windows: plain HTML, CSS and JS
   src-tauri/src/                  Rust: server, sessions, pets, settings, window, menu, click routing, compose, second opinion
-pets/tama/                        the default pet (CC0), bundled with the app and built into it
-assets/brand/                     app icon, tray icons, tama.svg, palette
-tools/make_tama.py                draws Tama, the brand art and the previews
+pets/                             the six shipped pets (chap is the default), bundled with the app and built into it
+assets/brand/                     Tama's brand art: icon, tray icons, tama.svg, palette
+tools/make_chap.py                draws Chap and its previews; make_tama.py and the others draw the other pets
+tools/make_icon.py                draws the app icons and the menu bar icon in app/src-tauri/icons
+tools/make_banner.py              draws docs/media/banner.svg
 tools/make_demo.py                makes docs/media/demo.gif from the real atlas
 tests/plugin/                     hook script tests with a stub app and fake system tools
 tests/app/smoke.py                starts a built app and checks it end to end
@@ -450,9 +455,12 @@ sh tests/plugin/run.sh              # hook script tests under sh, dash and bash
 python3 tests/plugin/mod_e2e.py     # the hooks module in a real session against a stub app
 claude plugin validate --strict ./plugin
 claude plugin validate --strict .
-python3 tools/make_tama.py          # rebuild Tama, the brand art and the previews (Pillow)
+python3 tools/make_chap.py          # rebuild Chap and its previews (Pillow)
+python3 tools/make_tama.py          # rebuild Tama, its brand art and the previews (Pillow)
+python3 tools/make_icon.py          # rebuild the app icons and the menu bar icon (Pillow, macOS iconutil)
+python3 tools/make_banner.py        # rebuild docs/media/banner.svg (Pillow)
 python3 tools/make_demo.py          # rebuild docs/media/demo.gif (Pillow)
-python3 tests/app/smoke.py app/src-tauri/target/debug/Tamagent   # after: cd app && npx tauri build --debug --no-bundle
+python3 tests/app/smoke.py app/src-tauri/target/debug/Deskchap   # after: cd app && npx tauri build --debug --no-bundle
 ```
 
 [app/README.md](app/README.md) has a smoke test against a built app on a spare port. CI runs the format check, clippy and the unit tests on macOS and Windows, then starts the real app there with `tests/app/smoke.py` (health, token, a fake session, hook events, settings and, on macOS, a second opinion by a fake Codex in a temporary git repository), the plugin tests on macOS and Linux, `claude plugin validate`, and a check that fails on an em or en dash in any text file.
@@ -467,7 +475,7 @@ To report a bug or propose a change, see [CONTRIBUTING.md](CONTRIBUTING.md).
 - **The desktop app link may change.** `claude://code/continue` is not documented by Anthropic. A Claude update may change or remove it, and then a click may open Claude without the session.
 - **Not notarized.** The macOS builds are signed ad hoc and not notarized, and the Windows builds are not signed. A copy you download in a browser shows a Gatekeeper or SmartScreen warning; [Install the app by hand](#install-the-app-by-hand) shows how to open it.
 - **Displays of different scale.** With such a setup, the pet can come back on another display after a restart.
-- **Sent is not a receipt.** `Sent` means the session's hooks module took the text. Tamagent does not see whether Claude Code then ran it.
+- **Sent is not a receipt.** `Sent` means the session's hooks module took the text. Deskchap does not see whether Claude Code then ran it.
 
 ## Roadmap
 
@@ -482,8 +490,13 @@ To report a bug or propose a change, see [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Not affiliated
 
-Tamagent is an independent project. It is not made, endorsed or supported by Anthropic or OpenAI. Claude and Claude Code are trademarks of Anthropic. Codex is a trademark of OpenAI.
+Deskchap is an independent project. It is not made, endorsed or supported by Anthropic or OpenAI. Claude and Claude Code are trademarks of Anthropic. Codex is a trademark of OpenAI.
 
 ## License
 
-The code is under the [MIT License](LICENSE). The pet artwork (Tama, Pip, Puff, Byte and Smoky) is under CC0 1.0, see each pet's `LICENSE.md` in [`pets/`](pets). Third-party components and credits are listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+The code is under the [MIT License](LICENSE), except `tools/make_chap.py`, which draws Chap and is under CC BY-NC-ND 4.0 like Chap. The pet artwork has its own licenses, in each pet's `LICENSE.md` in [`pets/`](pets):
+
+- **Chap** is under [CC BY-NC-ND 4.0](pets/chap/LICENSE.md). You can use it and share it unchanged, with credit to Lukash Magalinski and Deskchap. You cannot use it commercially or share changed versions. This also covers the other pictures of Chap: the app icons, the menu bar icon, the banner and the demo.
+- **Tama, Pip, Puff, Byte and Smoky** are under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/legalcode) from version 1.0.0. You can use and change them, also commercially, with credit to Lukash Magalinski and Deskchap. Copies published before version 1.0.0 stay under CC0 1.0, as they were released.
+
+Third-party components and credits are listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

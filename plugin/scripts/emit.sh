@@ -1,11 +1,11 @@
 #!/bin/sh
-# Tamagent hook: send a hook event to the Tamagent app.
+# Deskchap hook: send a hook event to the Deskchap app.
 #
 # Claude Code gives the hook its event JSON on stdin. The app reads only
 # hook_event_name, session_id, cwd, notification_type and the error kind of
 # StopFailure, so only those fields are posted. Prompts, tool input, error
 # details, messages and the rest stay here. The app's token header from
-# ~/.tamagent/hook-header goes along.
+# ~/.deskchap/hook-header goes along.
 #
 # Prints nothing and always exits 0. If curl is missing or the app is not
 # running, the event is dropped.
@@ -13,7 +13,7 @@
 # Runs without a terminal (claude -p, the Agent SDK) are not shown by the pet.
 case "${CLAUDE_CODE_ENTRYPOINT:-}" in sdk*) exit 0 ;; esac
 
-base="${TAMAGENT_URL:-http://127.0.0.1:47823}"
+base="${DESKCHAP_URL:-http://127.0.0.1:47823}"
 base="${base%/}"
 
 command -v curl >/dev/null 2>&1 || exit 0
@@ -49,12 +49,12 @@ fields() {
 header_file() {
   case "$(uname -s 2>/dev/null)" in
     MINGW* | MSYS* | CYGWIN*)
-      f="${USERPROFILE:-$HOME}/.tamagent/hook-header"
+      f="${USERPROFILE:-$HOME}/.deskchap/hook-header"
       if command -v cygpath >/dev/null 2>&1; then
         f="$(cygpath -m "$f")"
       fi
       ;;
-    *) f="$HOME/.tamagent/hook-header" ;;
+    *) f="$HOME/.deskchap/hook-header" ;;
   esac
   if [ -f "$f" ]; then
     printf '%s\n' "$f"

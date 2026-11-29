@@ -364,7 +364,7 @@ pub fn expire(st: &mut State, now: i64, ttl_ms: i64) {
     }
 }
 
-/// The diffs already reviewed and today's count, in `~/.tamagent/reviews.json`.
+/// The diffs already reviewed and today's count, in `~/.deskchap/reviews.json`.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Store {
@@ -640,7 +640,7 @@ mod tests {
         assert_eq!(s.hashes.len(), MAX_HASHES);
         assert!(!s.seen(&a) && s.seen("h0") && s.seen(&format!("h{}", MAX_HASHES - 1)), "the oldest go first");
 
-        let dir = std::env::temp_dir().join(format!("tamagent-reviews-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("deskchap-reviews-{}", std::process::id()));
         let path = dir.join("reviews.json");
         assert_eq!(Store::load(&path), Store::default());
         s.save(&path).unwrap();

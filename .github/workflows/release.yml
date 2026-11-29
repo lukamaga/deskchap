@@ -2,9 +2,9 @@ name: Release
 
 # Push a tag like v0.1.0 to build the app and publish a GitHub release.
 # plugin/scripts/start.sh downloads these assets by name from
-# https://github.com/lukamaga/tamagent/releases/latest/download/
-#   Tamagent-macos-universal.app.tar.gz  (macOS, Tamagent.app at the top level)
-#   Tamagent-windows-x64.exe             (Windows, the bare app)
+# https://github.com/lukamaga/deskchap/releases/latest/download/
+#   Deskchap-macos-universal.app.tar.gz  (macOS, Deskchap.app at the top level)
+#   Deskchap-windows-x64.exe             (Windows, the bare app)
 #   SHA256SUMS                           ("<sha256>  <file name>" per line)
 # The dmg and the NSIS setup are for people who install by hand.
 
@@ -46,11 +46,11 @@ jobs:
           - name: macOS
             os: macos-latest
             targets: aarch64-apple-darwin,x86_64-apple-darwin
-            artifact: tamagent-macos
+            artifact: deskchap-macos
           - name: Windows
             os: windows-latest
             targets: x86_64-pc-windows-msvc
-            artifact: tamagent-windows
+            artifact: deskchap-windows
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     steps:
@@ -81,27 +81,27 @@ jobs:
         run: |
           set -eu
           bundle=app/src-tauri/target/universal-apple-darwin/release/bundle
-          app="$bundle/macos/Tamagent.app"
+          app="$bundle/macos/Deskchap.app"
           codesign --verify --deep --strict "$app"
-          archs=$(lipo -archs "$app/Contents/MacOS/Tamagent")
+          archs=$(lipo -archs "$app/Contents/MacOS/Deskchap")
           echo "architectures: $archs"
           case " $archs " in
             *" arm64 "*) ;;
-            *) echo "::error::Tamagent.app has no arm64 code"; exit 1 ;;
+            *) echo "::error::Deskchap.app has no arm64 code"; exit 1 ;;
           esac
           case " $archs " in
             *" x86_64 "*) ;;
-            *) echo "::error::Tamagent.app has no x86_64 code"; exit 1 ;;
+            *) echo "::error::Deskchap.app has no x86_64 code"; exit 1 ;;
           esac
           mkdir -p dist
           # COPYFILE_DISABLE keeps macOS metadata (._ files) out of the tarball.
-          COPYFILE_DISABLE=1 tar -czf dist/Tamagent-macos-universal.app.tar.gz -C "$bundle/macos" Tamagent.app
+          COPYFILE_DISABLE=1 tar -czf dist/Deskchap-macos-universal.app.tar.gz -C "$bundle/macos" Deskchap.app
           set -- "$bundle"/dmg/*.dmg
           if [ "$#" -ne 1 ] || [ ! -f "$1" ]; then
             echo "::error::expected one dmg in $bundle/dmg, found: $*"
             exit 1
           fi
-          cp "$1" dist/Tamagent-macos-universal.dmg
+          cp "$1" dist/Deskchap-macos-universal.dmg
           ls -l dist
 
       - name: Build (Windows)
@@ -116,13 +116,13 @@ jobs:
           set -eu
           release=app/src-tauri/target/release
           mkdir -p dist
-          cp "$release/Tamagent.exe" dist/Tamagent-windows-x64.exe
+          cp "$release/Deskchap.exe" dist/Deskchap-windows-x64.exe
           set -- "$release"/bundle/nsis/*-setup.exe
           if [ "$#" -ne 1 ] || [ ! -f "$1" ]; then
             echo "::error::expected one NSIS setup in $release/bundle/nsis, found: $*"
             exit 1
           fi
-          cp "$1" dist/Tamagent-windows-x64-setup.exe
+          cp "$1" dist/Deskchap-windows-x64-setup.exe
           ls -l dist
 
       - uses: actions/upload-artifact@v7
@@ -141,7 +141,7 @@ jobs:
     steps:
       - uses: actions/download-artifact@v8
         with:
-          pattern: tamagent-*
+          pattern: deskchap-*
           path: dist
           merge-multiple: true
 
@@ -149,7 +149,7 @@ jobs:
         working-directory: dist
         run: |
           set -eu
-          files="Tamagent-macos-universal.app.tar.gz Tamagent-macos-universal.dmg Tamagent-windows-x64.exe Tamagent-windows-x64-setup.exe"
+          files="Deskchap-macos-universal.app.tar.gz Deskchap-macos-universal.dmg Deskchap-windows-x64.exe Deskchap-windows-x64-setup.exe"
           for f in $files; do
             if [ ! -f "$f" ]; then
               echo "::error::missing $f"
@@ -168,11 +168,11 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           gh release create "$GITHUB_REF_NAME" \
-            --title "Tamagent $GITHUB_REF_NAME" \
+            --title "Deskchap $GITHUB_REF_NAME" \
             --generate-notes \
             --verify-tag \
-            Tamagent-macos-universal.app.tar.gz \
-            Tamagent-macos-universal.dmg \
-            Tamagent-windows-x64.exe \
-            Tamagent-windows-x64-setup.exe \
+            Deskchap-macos-universal.app.tar.gz \
+            Deskchap-macos-universal.dmg \
+            Deskchap-windows-x64.exe \
+            Deskchap-windows-x64-setup.exe \
             SHA256SUMS

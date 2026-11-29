@@ -1,13 +1,13 @@
 {
-  "name": "tamagent",
-  "description": "Tamagent, a desktop pet for Claude Code on macOS and Windows.",
+  "name": "deskchap",
+  "description": "Deskchap, a desktop pet for Claude Code on macOS and Windows.",
   "owner": {
     "name": "Lukash Magalinski",
     "url": "https://github.com/lukamaga"
   },
   "plugins": [
     {
-      "name": "tamagent",
+      "name": "deskchap",
       "source": "./plugin",
       "description": "A desktop pet for Claude Code. It shows when a session is working, done, failed or waiting for you, and opens that session on click.",
       "category": "productivity"

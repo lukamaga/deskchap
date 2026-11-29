@@ -80,7 +80,7 @@ jobs:
         working-directory: .
         shell: bash
         run: |
-          exe=app/src-tauri/target/debug/Tamagent
+          exe=app/src-tauri/target/debug/Deskchap
           if [ "$RUNNER_OS" = "Windows" ]; then exe="$exe.exe"; fi
           python tests/app/smoke.py "$exe"
 
@@ -116,6 +116,7 @@ jobs:
               "plugin/.claude-plugin/plugin.json",
               "plugin/hooks/hooks.json",
               ".claude-plugin/marketplace.json",
+              "pets/chap/pet.json",
               "pets/tama/pet.json",
               "pets/pip/pet.json",
               "pets/puff/pet.json",

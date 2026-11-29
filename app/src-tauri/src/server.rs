@@ -1,12 +1,12 @@
 //! The local HTTP server on 127.0.0.1. It takes hook events and plugin config,
 //! hands compose messages to the plugin's mod and never answers with a hook decision.
 //!
-//! `/hook`, `/config`, `/state` and `/outbox` need the `X-Tamagent-Token` header. The app
-//! writes it to `~/.tamagent/hook-header` (mode 0600) at start, and the plugin
+//! `/hook`, `/config`, `/state` and `/outbox` need the `X-Deskchap-Token` header. The app
+//! writes it to `~/.deskchap/hook-header` (mode 0600) at start, and the plugin
 //! scripts send that file with `curl -H @file`, so other users on the machine
 //! cannot read the state or post events.
 //!
-//! `/outbox` replies also carry the outbox key from `~/.tamagent/outbox-key`. The
+//! `/outbox` replies also carry the outbox key from `~/.deskchap/outbox-key`. The
 //! mod never sends it and submits text only from a reply with that key, so a
 //! program that holds the port while the app does not cannot add text to a session.
 
@@ -19,8 +19,8 @@ use std::sync::Arc;
 pub const DEFAULT_PORT: u16 = 47823;
 /// emit.sh sends only a few fields, so real bodies are well below this.
 pub const MAX_BODY: usize = 64 * 1024;
-pub const TOKEN_HEADER: &str = "X-Tamagent-Token";
-/// The files the app writes at start, in `~/.tamagent`.
+pub const TOKEN_HEADER: &str = "X-Deskchap-Token";
+/// The files the app writes at start, in `~/.deskchap`.
 pub const TOKEN_FILE: &str = "hook-header";
 pub const KEY_FILE: &str = "outbox-key";
 /// tiny_http reads bodies up to this size before it hands out the request.
@@ -53,7 +53,7 @@ impl Reply {
 }
 
 pub fn port_from_env() -> u16 {
-    std::env::var("TAMAGENT_PORT").ok().and_then(|p| p.trim().parse().ok()).filter(|p| *p > 0).unwrap_or(DEFAULT_PORT)
+    std::env::var("DESKCHAP_PORT").ok().and_then(|p| p.trim().parse().ok()).filter(|p| *p > 0).unwrap_or(DEFAULT_PORT)
 }
 
 /// Only loopback names are accepted in `Host`, which blocks DNS rebinding.
@@ -128,7 +128,7 @@ fn same_token(a: &str, b: &str) -> bool {
 }
 
 /// The request router, without any I/O. `body` is `None` when it was too big.
-/// `token_ok` is false when the request lacks the right `X-Tamagent-Token`.
+/// `token_ok` is false when the request lacks the right `X-Deskchap-Token`.
 /// `key` is the outbox key; without one (no token or key file) `/outbox` answers 503.
 #[allow(clippy::too_many_arguments)]
 pub fn route(
@@ -150,7 +150,7 @@ pub fn route(
     }
     let Some(body) = body else { return Reply::empty(413) };
     match (method, path) {
-        ("GET", "/health") => Reply::json(200, json!({"name": "tamagent", "version": env!("CARGO_PKG_VERSION")})),
+        ("GET", "/health") => Reply::json(200, json!({"name": "deskchap", "version": env!("CARGO_PKG_VERSION")})),
         ("GET", "/state") => Reply::json(200, app.state()),
         ("GET", "/outbox") => {
             match (key, query_param(url, "session").filter(|id| crate::sessions::valid_hook_id(id))) {
@@ -228,7 +228,7 @@ pub fn start(port: u16, app: Arc<dyn Backend>, dir: Option<&Path>) -> Result<(),
         match write_private_file(&path, &text) {
             Ok(()) => Some(Arc::<str>::from(value)),
             Err(e) => {
-                eprintln!("tamagent: cannot write {}, {failed}: {e}", path.display());
+                eprintln!("deskchap: cannot write {}, {failed}: {e}", path.display());
                 None
             }
         }
@@ -240,13 +240,13 @@ pub fn start(port: u16, app: Arc<dyn Backend>, dir: Option<&Path>) -> Result<(),
     // Without a token anyone could fetch the outbox.
     let key = key.filter(|_| token.is_some());
     std::thread::Builder::new()
-        .name("tamagent-http".into())
+        .name("deskchap-http".into())
         .spawn(move || {
             for req in server.incoming_requests() {
                 if body_on_socket(&req) {
                     let (app, token, key) = (app.clone(), token.clone(), key.clone());
                     let _ = std::thread::Builder::new()
-                        .name("tamagent-http-body".into())
+                        .name("deskchap-http-body".into())
                         .spawn(move || handle(req, app.as_ref(), token.as_deref(), key.as_deref()));
                 } else {
                     handle(req, app.as_ref(), token.as_deref(), key.as_deref());
@@ -290,7 +290,7 @@ mod tests {
         let m = Mock::default();
         let r = route("GET", "/health", false, true, true, Some("k"), Some(b""), &m);
         assert_eq!(r.status, 200);
-        assert_eq!(r.body.unwrap(), r#"{"name":"tamagent","version":"0.4.1"}"#);
+        assert_eq!(r.body.unwrap(), r#"{"name":"deskchap","version":"1.0.0"}"#);
         assert_eq!(route("GET", "/health", true, true, true, Some("k"), Some(b""), &m).status, 403);
         assert_eq!(route("GET", "/health", false, false, true, Some("k"), Some(b""), &m).status, 403);
         assert_eq!(route("POST", "/hook", false, true, true, Some("k"), None, &m).status, 413);
@@ -375,7 +375,7 @@ mod tests {
         assert_ne!(a, b);
         assert!(same_token("abc", "abc") && !same_token("abc", "abd") && !same_token("abc", "ab"));
 
-        let dir = std::env::temp_dir().join(format!("tamagent-token-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("deskchap-token-{}", std::process::id()));
         let path = dir.join("hook-header");
         write_private_file(&path, "t1").unwrap();
         write_private_file(&path, &a).unwrap();
@@ -414,12 +414,12 @@ mod tests {
         let m = Arc::new(Mock::default());
         // Find a free port, then serve on it.
         let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
-        let dir = std::env::temp_dir().join(format!("tamagent-socket-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("deskchap-socket-{}", std::process::id()));
         start(port, m.clone(), Some(&dir)).unwrap();
         let header_line = std::fs::read_to_string(dir.join(TOKEN_FILE)).unwrap();
         let key = std::fs::read_to_string(dir.join(KEY_FILE)).unwrap();
         std::fs::remove_dir_all(&dir).unwrap();
-        let secret = header_line.trim().strip_prefix("X-Tamagent-Token: ").unwrap().to_string();
+        let secret = header_line.trim().strip_prefix("X-Deskchap-Token: ").unwrap().to_string();
         let key = key.strip_suffix('\n').unwrap();
         assert!(key.len() == 64 && key != secret);
         let with_secret = |r: &str| r.replace("secret", &secret);
@@ -428,19 +428,19 @@ mod tests {
         assert!(!dir.exists());
         let o = raw(
             port,
-            with_secret("GET /outbox?session=s HTTP/1.1\r\nHost: 127.0.0.1\r\nX-Tamagent-Token: secret\r\nConnection: close\r\n\r\n")
+            with_secret("GET /outbox?session=s HTTP/1.1\r\nHost: 127.0.0.1\r\nX-Deskchap-Token: secret\r\nConnection: close\r\n\r\n")
                 .as_bytes(),
         );
         assert!(o.starts_with("HTTP/1.1 200") && o.ends_with(&format!(r#"{{"key":"{key}","messages":[]}}"#)), "{o}");
         let ok = raw(port, b"GET /health HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n");
         assert!(ok.starts_with("HTTP/1.1 200"), "{ok}");
-        assert!(ok.contains(r#"{"name":"tamagent","version":"0.4.1"}"#));
+        assert!(ok.contains(r#"{"name":"deskchap","version":"1.0.0"}"#));
 
         // A client that sends half a body must not block the others.
         let mut stalled = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
         stalled
             .write_all(
-                with_secret("POST /hook HTTP/1.1\r\nHost: 127.0.0.1\r\nX-Tamagent-Token: secret\r\nContent-Length: 5000\r\n\r\n{\"a\":")
+                with_secret("POST /hook HTTP/1.1\r\nHost: 127.0.0.1\r\nX-Deskchap-Token: secret\r\nContent-Length: 5000\r\n\r\n{\"a\":")
                     .as_bytes(),
             )
             .unwrap();
@@ -453,18 +453,18 @@ mod tests {
                 body.len()
             )
         };
-        let o = raw(port, req(&with_secret("X-Tamagent-Token: secret\r\n")).as_bytes());
+        let o = raw(port, req(&with_secret("X-Deskchap-Token: secret\r\n")).as_bytes());
         assert!(o.starts_with("HTTP/1.1 204"), "{o}");
         assert!(raw(port, req("").as_bytes()).starts_with("HTTP/1.1 401"));
-        assert!(raw(port, req("X-Tamagent-Token: wrong\r\n").as_bytes()).starts_with("HTTP/1.1 401"));
+        assert!(raw(port, req("X-Deskchap-Token: wrong\r\n").as_bytes()).starts_with("HTTP/1.1 401"));
         let o = raw(
             port,
-            with_secret("GET /state HTTP/1.1\r\nHost: localhost\r\nOrigin: https://a.example\r\nX-Tamagent-Token: secret\r\nConnection: close\r\n\r\n")
+            with_secret("GET /state HTTP/1.1\r\nHost: localhost\r\nOrigin: https://a.example\r\nX-Deskchap-Token: secret\r\nConnection: close\r\n\r\n")
                 .as_bytes(),
         );
         assert!(o.starts_with("HTTP/1.1 403"), "{o}");
         let big = with_secret(&format!(
-            "POST /hook HTTP/1.1\r\nHost: 127.0.0.1\r\nX-Tamagent-Token: secret\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            "POST /hook HTTP/1.1\r\nHost: 127.0.0.1\r\nX-Deskchap-Token: secret\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
             MAX_BODY + 1
         ));
         assert!(raw(port, big.as_bytes()).starts_with("HTTP/1.1 413"));
@@ -473,7 +473,7 @@ mod tests {
         let o = raw(
             port,
             format!(
-                "POST /hook HTTP/1.1\r\nHost: 127.0.0.1\r\nX-Tamagent-Token: {secret}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{padded}",
+                "POST /hook HTTP/1.1\r\nHost: 127.0.0.1\r\nX-Deskchap-Token: {secret}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{padded}",
                 padded.len()
             )
             .as_bytes(),

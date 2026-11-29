@@ -1,12 +1,18 @@
-# Tama artwork: CC0 1.0
+# Tama artwork: CC BY 4.0
 
-Tama is the default pet of Tamagent. It is an original character, drawn for Tamagent.
+Tama is a pet of Deskchap, the desktop pet for Claude Code: a just-hatched egg
+with a sprout. It is an original character, drawn for Deskchap.
 
-The Tama artwork is dedicated to the public domain under
-[CC0 1.0 Universal](https://creativecommons.org/publicdomain/zero/1.0/legalcode).
-To the extent possible under law, the Tamagent authors have waived all copyright and
-related or neighboring rights to it. You can copy, change, share and use it, also
-commercially, without asking.
+Copyright (c) Lukash Magalinski. From version 1.0.0 of Deskchap, the Tama artwork
+is licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/legalcode)
+(Creative Commons Attribution 4.0 International). You can copy, change, share and
+use it, also commercially, if you give credit:
+"Tama by Lukash Magalinski, from Deskchap (https://github.com/lukamaga/deskchap)",
+link to the license and say if you changed it.
+
+Copies published before version 1.0.0 stay under
+[CC0 1.0 Universal](https://creativecommons.org/publicdomain/zero/1.0/legalcode),
+as they were released.
 
 This covers the Tama images that `tools/make_tama.py` makes:
 

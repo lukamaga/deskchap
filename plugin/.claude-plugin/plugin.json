@@ -1,14 +1,14 @@
 {
-  "name": "tamagent",
-  "displayName": "Tamagent",
-  "version": "0.4.1",
+  "name": "deskchap",
+  "displayName": "Deskchap",
+  "version": "1.0.0",
   "description": "A desktop pet for Claude Code. It shows when a session is working, done, failed or waiting for you, and opens that session on click.",
   "author": {
     "name": "Lukash Magalinski",
     "url": "https://github.com/lukamaga"
   },
-  "homepage": "https://github.com/lukamaga/tamagent",
-  "repository": "https://github.com/lukamaga/tamagent",
+  "homepage": "https://github.com/lukamaga/deskchap",
+  "repository": "https://github.com/lukamaga/deskchap",
   "license": "MIT",
   "keywords": ["pet", "desktop-pet", "status", "notifications", "hooks", "macos", "windows"],
   "network": {
@@ -18,7 +18,7 @@
     "pet": {
       "type": "string",
       "title": "Pet",
-      "description": "Id of the pet to show, for example tama. Leave empty to pick one automatically.",
+      "description": "Id of the pet to show, for example chap. Leave empty to pick one automatically.",
       "default": ""
     },
     "size": {

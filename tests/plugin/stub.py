@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Stand-in for the Tamagent app. Logs every request as one JSON line.
+"""Stand-in for the Deskchap app. Logs every request as one JSON line.
 
 Usage: stub.py PORTFILE LOGFILE STATEDIR
 
@@ -33,7 +33,7 @@ class Handler(BaseHTTPRequestHandler):
             "path": self.path,
             "content_type": self.headers.get("Content-Type"),
             "origin": self.headers.get("Origin"),
-            "token": self.headers.get("X-Tamagent-Token"),
+            "token": self.headers.get("X-Deskchap-Token"),
             "body": body.decode("utf-8", "replace"),
         }
         try:
@@ -47,7 +47,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         self._log(b"")
         if self.path == "/health" and os.path.exists(os.path.join(state_dir, "health_on")):
-            data = b'{"name":"tamagent","version":"0.1.0"}'
+            data = b'{"name":"deskchap","version":"0.1.0"}'
             self.send_response(200)
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(data)))

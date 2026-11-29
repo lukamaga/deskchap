@@ -1,6 +1,6 @@
-# Tamagent hook for Codex on Windows: send a Codex hook event to the Tamagent app.
+# Deskchap hook for Codex on Windows: send a Codex hook event to the Deskchap app.
 #
-# The app writes this file to ~/.tamagent/codex-hook.ps1 when "Watch Codex
+# The app writes this file to ~/.deskchap/codex-hook.ps1 when "Watch Codex
 # sessions" is turned on, and Codex runs it for its hook events through
 # cmd.exe and powershell.exe -File. Codex gives the hook its event JSON on
 # stdin. Only hook_event_name, session_id, cwd and the status of
@@ -16,7 +16,7 @@ $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 try {
     $base = 'http://127.0.0.1:47823'
-    if ($env:TAMAGENT_URL) { $base = $env:TAMAGENT_URL.TrimEnd('/') }
+    if ($env:DESKCHAP_URL) { $base = $env:DESKCHAP_URL.TrimEnd('/') }
 
     # The input as UTF-8 bytes: through the console code page other text
     # would change.

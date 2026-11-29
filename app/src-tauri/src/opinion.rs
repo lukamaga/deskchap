@@ -41,7 +41,7 @@ pub fn start(app: &AppHandle) {
     std::thread::spawn(move || {
         for job in rx {
             if let Err(e) = work(&app, job) {
-                eprintln!("tamagent: second opinion: {e}");
+                eprintln!("deskchap: second opinion: {e}");
             }
         }
     });
@@ -147,7 +147,7 @@ fn spawn_review(app: &AppHandle, id: String, author: Agent, work: Work, round: u
             .and_then(|raw| review::parse(tool, &raw))
             .map(|findings| Report { findings, partial: work.diff.partial });
         if let Err(e) = &result {
-            eprintln!("tamagent: {} review: {e}", tool.name());
+            eprintln!("deskchap: {} review: {e}", tool.name());
         }
         finish(&app, &id, author, &work, round, result);
     });
@@ -186,13 +186,13 @@ fn finish(app: &AppHandle, id: &str, author: Agent, work: &Work, round: u64, mut
         if let Some((text, _)) = &sent {
             c.queue_own(id, text.clone(), now);
         }
-        ((c.reviews.clone(), c.home.join(".tamagent/reviews.json")), sent.map(|(_, label)| label))
+        ((c.reviews.clone(), c.home.join(".deskchap/reviews.json")), sent.map(|(_, label)| label))
     };
     // Two reviews may end at once; they share the temporary file.
     static SAVING: Mutex<()> = Mutex::new(());
     let _one_at_a_time = lock(&SAVING);
     if let Err(e) = store.0.save(&store.1) {
-        eprintln!("tamagent: cannot save {}: {e}", store.1.display());
+        eprintln!("deskchap: cannot save {}: {e}", store.1.display());
     }
     match sent {
         Some(label) => compose::show_note(app, format!("{} \u{b7} {label}", t.sent)),
@@ -323,7 +323,7 @@ fn open_window(app: &AppHandle, doc: Doc, focus: bool) {
             None => match build(&app, place, focus) {
                 Ok(w) => w,
                 Err(e) => {
-                    eprintln!("tamagent: cannot open the review window: {e}");
+                    eprintln!("deskchap: cannot open the review window: {e}");
                     *lock(&PLACE) = None;
                     return;
                 }

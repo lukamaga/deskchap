@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Draw Byte, a tiny retro computer pet for Tamagent.
+"""Draw Byte, a tiny retro computer pet for Deskchap.
 
 Byte is a small boxy CRT monitor in warm cream plastic, with two little
 legs, stubby arms and an antenna. Its amber screen is its face: the top half
@@ -12,14 +12,14 @@ Outputs, relative to the repository root:
 
     pets/byte/spritesheet.webp   Codex v2 atlas: 1536 x 2288, 8 x 11 cells of 192 x 208
     pets/byte/pet.json
-    pets/byte/LICENSE.md         CC0 1.0
+    pets/byte/LICENSE.md         CC BY 4.0
     docs/media/byte-sheet.png  labelled contact sheet of every row, half size
     docs/media/byte-preview.gif several states in sequence, at the contract timings
     docs/media/byte-hero.png   idle frame 0 at 4x on a soft background
 
 Every frame is drawn on a 48 x 52 grid and scaled by 4 with nearest neighbour,
-like tools/make_tama.py in the Tamagent repository. Pillow is the only
-dependency. The artwork is CC0 1.0.
+like tools/make_tama.py in the Deskchap repository. Pillow is the only
+dependency. The artwork is CC BY 4.0.
 """
 
 from __future__ import annotations
@@ -36,7 +36,7 @@ HERE = Path(__file__).resolve().parent
 PET_ID = "byte"
 PET_NAME = "Byte"
 
-# Grid and atlas geometry (Tamagent docs/architecture.md, "Pets").
+# Grid and atlas geometry (Deskchap docs/architecture.md, "Pets").
 GW, GH = 48, 52
 SCALE = 4
 CELL_W, CELL_H = GW * SCALE, GH * SCALE  # 192 x 208
@@ -845,7 +845,7 @@ def build_atlas(rows: dict[str, list[Canvas]], looks: list[Canvas]) -> Image.Ima
         for c, cv in enumerate(rows[name]):
             atlas.paste(cv.image(SCALE), (c * CELL_W, r * CELL_H))
     # Codex v2 keeps a neutral look frame in row 0, column 6 (its validator
-    # expects it). Tamagent never reads that cell; it is idle frame 0.
+    # expects it). Deskchap never reads that cell; it is idle frame 0.
     atlas.paste(rows["idle"][0].image(SCALE), (6 * CELL_W, 0))
     for i, cv in enumerate(looks):
         r, c = 9 + i // COLUMNS, i % COLUMNS
@@ -861,21 +861,26 @@ def clean_alpha(img: Image.Image) -> Image.Image:
     return Image.composite(img, zero, mask)
 
 
-LICENSE_TEXT = """# Byte artwork: CC0 1.0
+LICENSE_TEXT = """# Byte artwork: CC BY 4.0
 
-Byte is a pet for Tamagent: a tiny retro computer with an amber screen face.
-It is an original character, made for Tamagent.
+Byte is a pet for Deskchap: a tiny retro computer with an amber screen face.
+It is an original character, made for Deskchap.
 
-The Byte artwork is dedicated to the public domain under
-[CC0 1.0 Universal](https://creativecommons.org/publicdomain/zero/1.0/legalcode).
-To the extent possible under law, the Tamagent authors have waived all copyright and
-related or neighboring rights to it. You can copy, change, share and use it, also
-commercially, without asking.
+Copyright (c) Lukash Magalinski. From version 1.0.0 of Deskchap, the Byte artwork
+is licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/legalcode)
+(Creative Commons Attribution 4.0 International). You can copy, change, share and
+use it, also commercially, if you give credit:
+"Byte by Lukash Magalinski, from Deskchap (https://github.com/lukamaga/deskchap)",
+link to the license and say if you changed it.
 
-This covers the Byte images that `make_byte.py` makes:
+Copies published before version 1.0.0 stay under
+[CC0 1.0 Universal](https://creativecommons.org/publicdomain/zero/1.0/legalcode),
+as they were released.
 
-- `spritesheet.webp` (this folder)
-- `sheet.png`, `preview.gif` and `hero.png`
+This covers the Byte images that `tools/make_byte.py` makes:
+
+- `pets/byte/spritesheet.webp` (this folder)
+- `docs/media/byte-sheet.png`, `docs/media/byte-preview.gif` and `docs/media/byte-hero.png`
 """
 
 
@@ -936,7 +941,7 @@ def contact_sheet(atlas: Image.Image) -> Image.Image:
             draw.rectangle([x, y, x + cw - 1, y + ch - 1], fill=SHEET_CELL)
             cell = atlas.crop((c * CELL_W, r * CELL_H, (c + 1) * CELL_W, (r + 1) * CELL_H))
             sheet.alpha_composite(cell.resize((cw, ch), Image.NEAREST), (x, y))
-    note = "The 7th idle cell is the neutral look frame Codex v2 expects, a copy of idle frame 0. Tamagent does not read it."
+    note = "The 7th idle cell is the neutral look frame Codex v2 expects, a copy of idle frame 0. Deskchap does not read it."
     draw.text((pad + 4, height - 24), note, fill=SHEET_TEXT, font=f)
     return sheet
 
@@ -1012,6 +1017,7 @@ def caption_frame(cv: Canvas, text: str, scale: int, box: tuple[int, int, int, i
 def write_previews(rows: dict[str, list[Canvas]], looks: list[Canvas], atlas: Image.Image, out: Path) -> list[Path]:
     written = []
     durations = {name: d for name, _, d in ROWS}
+    (out / "docs" / "media").mkdir(parents=True, exist_ok=True)
 
     sheet = out / "docs" / "media" / "byte-sheet.png"
     contact_sheet(atlas).save(sheet, optimize=True)

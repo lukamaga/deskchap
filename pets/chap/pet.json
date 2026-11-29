@@ -1,0 +1,8 @@
+{
+  "id": "chap",
+  "displayName": "Chap",
+  "description": "A small gunmetal robot with blue eyes, an orange and a black antenna ear, and a heart that glows.",
+  "spriteVersionNumber": 2,
+  "spritesheetPath": "spritesheet.webp",
+  "pixelArt": true
+}

@@ -1,12 +1,12 @@
-# Tamagent plugin for Claude Code
+# Deskchap plugin for Claude Code
 
-This plugin connects Claude Code to the Tamagent desktop pet on macOS and Windows. The pet shows when a session is working, done, failed or waiting for you, and a click on it opens that session.
+This plugin connects Claude Code to the Deskchap desktop pet on macOS and Windows. The pet shows when a session is working, done, failed or waiting for you, and a click on it opens that session.
 
 ## Install
 
 ```sh
-claude plugin marketplace add lukamaga/tamagent
-claude plugin install tamagent@tamagent
+claude plugin marketplace add lukamaga/deskchap
+claude plugin install deskchap@deskchap
 ```
 
 Requires Claude Code 2.1.271 or later. On Windows, Claude Code must run hooks with Git Bash (Git for Windows), and `curl` must be on the `PATH`. Without Git Bash the hooks do nothing and give no error.
@@ -14,10 +14,10 @@ Requires Claude Code 2.1.271 or later. On Windows, Claude Code must run hooks wi
 ## What it does
 
 - **On session start** (`scripts/start.sh`): if the app answers on `http://127.0.0.1:47823/health`, it sends your settings to the app. If not, it launches the installed app. If no app is installed, it downloads the latest release from GitHub, checks it against `SHA256SUMS`, installs it and launches it. It runs one install at a time and tries a download at most once per hour.
-  - macOS: `~/Applications/Tamagent.app` (`/Applications/Tamagent.app` is also found)
-  - Windows: `%LOCALAPPDATA%\Programs\Tamagent\Tamagent.exe` (`%LOCALAPPDATA%\Tamagent\Tamagent.exe` from the setup is also found)
+  - macOS: `~/Applications/Deskchap.app` (`/Applications/Deskchap.app` is also found)
+  - Windows: `%LOCALAPPDATA%\Programs\Deskchap\Deskchap.exe` (`%LOCALAPPDATA%\Deskchap\Deskchap.exe` from the setup is also found)
 - **On every event** (`scripts/emit.sh`): it posts a few fields of the hook input to the app on `127.0.0.1`: `hook_event_name`, `session_id`, `cwd` and `notification_type`, and for `StopFailure` also `error`, the kind of error (for example `rate_limit` or `server_error`), only when it is 1 to 40 lowercase letters or `_`. The pet shows it as the reason, for example `Limit` or `Server error`. Prompts, tool input, `error_details`, messages and the rest stay in the script. Runs whose `CLAUDE_CODE_ENTRYPOINT` starts with `sdk` (`claude -p`, the Agent SDK) send nothing. Events: `SessionStart`, `UserPromptSubmit`, `PermissionRequest`, `Notification`, `PostToolUseFailure`, `Stop`, `StopFailure`, `SessionEnd`.
-- **Token.** The app writes a token header to `~/.tamagent/hook-header` (`%USERPROFILE%\.tamagent\hook-header` on Windows) at every start. Both scripts send that file with `curl -H @file`; without it the app answers 401.
+- **Token.** The app writes a token header to `~/.deskchap/hook-header` (`%USERPROFILE%\.deskchap\hook-header` on Windows) at every start. Both scripts send that file with `curl -H @file`; without it the app answers 401.
 
 All command hooks are async. Claude Code does not wait for them and does not read their output, so the app can never approve a tool. The scripts print nothing and always exit 0. `start.sh` clears `CLAUDE_CONFIG_DIR` before it launches the app, so the app always reads the same session folder. Nothing leaves your machine except the release download from GitHub.
 
@@ -25,8 +25,8 @@ All command hooks are async. Claude Code does not wait for them and does not rea
 
 The pet has a compose window: click Write or Speak under the pet, type or dictate, and send. The plugin's hooks module, `hooks/register.ts`, delivers that text:
 
-- When a session starts, it begins to ask the app `GET /outbox?session=<id>` once a second, with the token from `~/.tamagent/hook-header` (`%USERPROFILE%\.tamagent\hook-header` on Windows).
-- The app's reply carries the outbox key from `~/.tamagent/outbox-key`. The module never sends that key and drops a reply without it, so another program on the port cannot add text to a session. After a 401 or a wrong key it reads both files again, since the app writes new ones at each start.
+- When a session starts, it begins to ask the app `GET /outbox?session=<id>` once a second, with the token from `~/.deskchap/hook-header` (`%USERPROFILE%\.deskchap\hook-header` on Windows).
+- The app's reply carries the outbox key from `~/.deskchap/outbox-key`. The module never sends that key and drops a reply without it, so another program on the port cannot add text to a session. After a 401 or a wrong key it reads both files again, since the app writes new ones at each start.
 - Each text the app returns is submitted to the session as your own prompt (`$.prompt.submit` with `asUser`), in order. It starts a turn of its own once the session is idle.
 - Only the compose window can queue text; the app's HTTP server has no way to add any. Errors are ignored quietly, for example while the app is not running.
 - Each poll also reports activity for the pet's watchdog, as query parameters: `activity`, the time of the last `turn.start`, `turn.step` (each piece of a response counts), `tool.call` or `session.append` event (or of the first poll) in epoch milliseconds; `tool`, `1` while a tool call is running, else `0`; and `limit_reset`, when work can go on after a used-up limit: the latest reset in epoch seconds of the rate limits in `$.session.usage()` that are at 100 percent, read at most every 30 seconds and left out when there is none or one of them has no reset time. The app uses them to tell a stuck session from a busy one and to show when a limit resets. The hooks only count events and never change them.
@@ -38,7 +38,7 @@ The end-to-end test for the module runs a real interactive session against a stu
 
 ## Settings
 
-Change them with `/config` in Claude Code, or with `/plugin configure tamagent@tamagent`.
+Change them with `/config` in Claude Code, or with `/plugin configure deskchap@deskchap`.
 
 | Setting | Values | Default |
 |---|---|---|
@@ -54,18 +54,18 @@ For development and tests:
 
 | Variable | Meaning |
 |---|---|
-| `TAMAGENT_URL` | base URL of the app instead of `http://127.0.0.1:47823` |
-| `TAMAGENT_APP` | full path of the app or exe to launch; nothing is downloaded when it is set |
-| `TAMAGENT_NO_DOWNLOAD` | when set, never download a release |
+| `DESKCHAP_URL` | base URL of the app instead of `http://127.0.0.1:47823` |
+| `DESKCHAP_APP` | full path of the app or exe to launch; nothing is downloaded when it is set |
+| `DESKCHAP_NO_DOWNLOAD` | when set, never download a release |
 
-The download stamp and the install lock are kept in `${CLAUDE_PLUGIN_DATA}`, or in `~/.tamagent` when that is not set. A lock older than an hour counts as stale.
+The download stamp and the install lock are kept in `${CLAUDE_PLUGIN_DATA}`, or in `~/.deskchap` when that is not set. A lock older than an hour counts as stale.
 
 The tests for these scripts live outside the plugin, in `tests/plugin/` at the repository root: `sh tests/plugin/run.sh`.
 
 ## Uninstall
 
 ```sh
-claude plugin uninstall tamagent@tamagent
+claude plugin uninstall deskchap@deskchap
 ```
 
 Then quit the pet from its menu and delete the app from the install path above.

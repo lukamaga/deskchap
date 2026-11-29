@@ -126,7 +126,7 @@ pub const EN: Texts = Texts {
     menu_login: "Launch at login",
     menu_hide: "Hide for now",
     menu_show_pet: "Show pet",
-    menu_quit: "Quit Tamagent",
+    menu_quit: "Quit Deskchap",
     sent: "Sent",
     copied: "Copied",
     paste_in: "paste in",
@@ -152,13 +152,13 @@ pub const EN: Texts = Texts {
     menu_remind_waiting: "Remind when waiting",
     menu_watch_codex: "Watch Codex sessions",
     codex_title: "Watch Codex sessions",
-    codex_confirm: "Tamagent will add its hooks to ~/.codex/hooks.json, so the pet sees your Codex sessions. \
+    codex_confirm: "Deskchap will add its hooks to ~/.codex/hooks.json, so the pet sees your Codex sessions. \
                     The hooks send only the event name, the session id, the folder and a status, never your prompts.\n\n\
                     Codex runs new hooks only after you trust them: type /hooks in the Codex CLI, \
                     or open Settings > Hooks in the Codex app.",
     codex_turn_on: "Turn on",
     cancel: "Cancel",
-    codex_added: "Tamagent added its hooks to",
+    codex_added: "Deskchap added its hooks to",
     codex_trust: "Codex runs them after you trust them: type /hooks in the Codex CLI, \
                   or open Settings > Hooks in the Codex app.",
     codex_backup: "The old file is saved as",
@@ -186,11 +186,11 @@ pub const EN: Texts = Texts {
     effort_max: "Max",
     reviews_today: "Reviews today:",
     opinion_title: "Second opinion",
-    opinion_codex_confirm: "When a Claude task finishes, Tamagent sends the diff of that task to your Codex CLI \
+    opinion_codex_confirm: "When a Claude task finishes, Deskchap sends the diff of that task to your Codex CLI \
                             for a review. Codex runs read-only in the session folder and may read the files there. \
                             Your prompts and the conversation are not sent.\n\n\
                             The review uses your own ChatGPT plan, like any Codex task.",
-    opinion_claude_confirm: "When a Codex task finishes, Tamagent sends the diff of that task to your Claude Code \
+    opinion_claude_confirm: "When a Codex task finishes, Deskchap sends the diff of that task to your Claude Code \
                              for a review. Claude runs in plan mode with only Read, Grep and Glob in the session \
                              folder. Your prompts and the conversation are not sent.\n\n\
                              The review uses your own Claude plan, like any Claude Code task.",

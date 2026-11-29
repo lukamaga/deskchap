@@ -6,15 +6,15 @@
 #
 # Usage, from anywhere:  sh tests/plugin/run.sh
 #
-# Starts stub.py, a stand-in for the Tamagent app, on a free loopback port and
+# Starts stub.py, a stand-in for the Deskchap app, on a free loopback port and
 # runs cases.sh once under each shell it finds (sh, dash, bash). Fake uname,
 # open, cmd, cygpath, sha256sum and curl simulate macOS and Windows (Git Bash)
 # and serve release downloads from local files. Nothing is downloaded, and
 # nothing is written outside a temporary folder.
 #
 # Needs python3, curl and tar.
-#   TAMAGENT_TEST_SHELLS="sh bash"  shells to run the cases under
-#   TAMAGENT_TEST_KEEP=1            keep the temporary folder
+#   DESKCHAP_TEST_SHELLS="sh bash"  shells to run the cases under
+#   DESKCHAP_TEST_KEEP=1            keep the temporary folder
 
 set -u
 
@@ -30,7 +30,7 @@ done
 
 # The scripts read these. Drop values from the calling environment, for
 # example when this runs inside a Claude Code session.
-unset TAMAGENT_URL TAMAGENT_APP TAMAGENT_NO_DOWNLOAD TAMAGENT_PORT \
+unset DESKCHAP_URL DESKCHAP_APP DESKCHAP_NO_DOWNLOAD DESKCHAP_PORT \
   CLAUDE_PLUGIN_ROOT CLAUDE_PLUGIN_DATA CLAUDE_CODE_ENTRYPOINT CLAUDE_CONFIG_DIR USERPROFILE \
   CLAUDE_PLUGIN_OPTION_PET CLAUDE_PLUGIN_OPTION_SIZE CLAUDE_PLUGIN_OPTION_SHOW \
   LOCALAPPDATA MSYS_NO_PATHCONV MSYS2_ARG_CONV_EXCL FIXTURES FAKE_UNAME FAKE_HEALTH_ON_LAUNCH \
@@ -38,7 +38,7 @@ unset TAMAGENT_URL TAMAGENT_APP TAMAGENT_NO_DOWNLOAD TAMAGENT_PORT \
 
 tmp_root=${TMPDIR:-/tmp}
 tmp_root=${tmp_root%/}
-root=$(mktemp -d "$tmp_root/tamagent-tests.XXXXXX") || exit 2
+root=$(mktemp -d "$tmp_root/deskchap-tests.XXXXXX") || exit 2
 stub_pid=""
 
 cleanup() {
@@ -46,7 +46,7 @@ cleanup() {
     kill "$stub_pid" 2>/dev/null
     wait "$stub_pid" 2>/dev/null
   fi
-  if [ -n "${TAMAGENT_TEST_KEEP:-}" ]; then
+  if [ -n "${DESKCHAP_TEST_KEEP:-}" ]; then
     echo "kept $root"
   else
     rm -rf "$root"
@@ -132,7 +132,7 @@ check("plugin/ has no tests folder (tests are not installed)", not os.path.exist
 sys.exit(1 if bad else 0)
 EOF
 
-shells=${TAMAGENT_TEST_SHELLS:-sh dash bash}
+shells=${DESKCHAP_TEST_SHELLS:-sh dash bash}
 seen=" "
 ran=0
 for name in $shells; do

@@ -817,6 +817,30 @@ dependencies = [
 ]
 
 [[package]]
+name = "deskchap"
+version = "1.0.0"
+dependencies = [
+ "arboard",
+ "base64 0.22.1",
+ "chrono",
+ "imagesize",
+ "objc2",
+ "objc2-app-kit",
+ "rfd",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "sysinfo",
+ "tauri",
+ "tauri-build",
+ "tauri-plugin-autostart",
+ "tauri-plugin-opener",
+ "tauri-plugin-single-instance",
+ "tiny_http",
+ "windows-sys 0.60.2",
+]
+
+[[package]]
 name = "digest"
 version = "0.10.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3802,30 +3826,6 @@ dependencies = [
  "pkg-config",
  "toml 0.8.2",
  "version-compare",
-]
-
-[[package]]
-name = "tamagent"
-version = "0.4.1"
-dependencies = [
- "arboard",
- "base64 0.22.1",
- "chrono",
- "imagesize",
- "objc2",
- "objc2-app-kit",
- "rfd",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "sysinfo",
- "tauri",
- "tauri-build",
- "tauri-plugin-autostart",
- "tauri-plugin-opener",
- "tauri-plugin-single-instance",
- "tiny_http",
- "windows-sys 0.60.2",
 ]
 
 [[package]]

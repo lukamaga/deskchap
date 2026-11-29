@@ -15,16 +15,21 @@ const MAX_PET_JSON_BYTES: u64 = 64 * 1024;
 /// Enough of a PNG or WebP file for `imagesize` to read the image size.
 const SHEET_HEAD_BYTES: u64 = 4096;
 
-/// The pets that ship with Tamagent, built into the binary. Each is used when no
+/// The pets that ship with Deskchap, built into the binary. Each is used when no
 /// folder has a pet with its id, for example when the Windows exe runs without
-/// its resources folder. Tama, the first one, is the default.
+/// its resources folder. Chap, the first one, is the default.
 struct Builtin {
     id: &'static str,
     json: &'static str,
     sheet: &'static [u8],
 }
 
-const BUILTINS: [Builtin; 5] = [
+const BUILTINS: [Builtin; 6] = [
+    Builtin {
+        id: "chap",
+        json: include_str!("../../../pets/chap/pet.json"),
+        sheet: include_bytes!("../../../pets/chap/spritesheet.webp"),
+    },
     Builtin {
         id: "tama",
         json: include_str!("../../../pets/tama/pet.json"),
@@ -63,7 +68,7 @@ pub struct PetInfo {
     /// 9 for version 1, 11 for version 2.
     pub rows: u32,
     pub pixel_art: bool,
-    /// `tamagent`, `codex` or `bundled`.
+    /// `deskchap`, `codex` or `bundled`.
     pub source: &'static str,
     #[serde(skip)]
     pub sheet: PathBuf,
@@ -200,7 +205,7 @@ pub fn add_builtin(pets: &mut Vec<PetInfo>) {
         }
         match builtin(b) {
             Ok(p) => pets.push(p),
-            Err(e) => eprintln!("tamagent: built-in pet {}: {e}", b.id),
+            Err(e) => eprintln!("deskchap: built-in pet {}: {e}", b.id),
         }
     }
 }
@@ -226,7 +231,7 @@ pub fn discover(roots: &[(PathBuf, &'static str)]) -> (Vec<PetInfo>, Vec<String>
     (out, errors)
 }
 
-/// The configured pet, else the first user pet, else the first Codex pet, else `tama`,
+/// The configured pet, else the first user pet, else the first Codex pet, else `chap`,
 /// else whatever was found.
 pub fn select<'a>(pets: &'a [PetInfo], configured: &str) -> Option<&'a PetInfo> {
     let configured = configured.trim();
@@ -236,9 +241,9 @@ pub fn select<'a>(pets: &'a [PetInfo], configured: &str) -> Option<&'a PetInfo> 
         }
     }
     pets.iter()
-        .find(|p| p.source == "tamagent")
+        .find(|p| p.source == "deskchap")
         .or_else(|| pets.iter().find(|p| p.source == "codex"))
-        .or_else(|| pets.iter().find(|p| p.id == "tama"))
+        .or_else(|| pets.iter().find(|p| p.id == "chap"))
         .or_else(|| pets.first())
 }
 
@@ -274,7 +279,7 @@ mod tests {
         }
     }
     fn tmp(name: &str) -> Tmp {
-        let d = std::env::temp_dir().join(format!("tamagent-pets-{}-{name}", std::process::id()));
+        let d = std::env::temp_dir().join(format!("deskchap-pets-{}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         Tmp(d)
@@ -292,7 +297,7 @@ mod tests {
     fn validates_version_and_size_together() {
         let t = tmp("validate");
         let v1 = make_pet(&t.0, "one", r#"{"id":"one","displayName":"One"}"#, "spritesheet.png", 1536, 1872);
-        let p = load_pet(&v1, "tamagent").unwrap();
+        let p = load_pet(&v1, "deskchap").unwrap();
         assert_eq!((p.version, p.rows, p.display_name.as_str(), p.pixel_art), (1, 9, "One", false));
 
         let v2 = make_pet(
@@ -310,17 +315,17 @@ mod tests {
 
         // Version says 2 but the image is version 1 size, and the other way round.
         let bad = make_pet(&t.0, "bad", r#"{"spriteVersionNumber":2}"#, "spritesheet.png", 1536, 1872);
-        assert!(load_pet(&bad, "tamagent").is_err());
+        assert!(load_pet(&bad, "deskchap").is_err());
         let bad = make_pet(&t.0, "bad2", r#"{}"#, "spritesheet.png", 1536, 2288);
-        assert!(load_pet(&bad, "tamagent").is_err());
+        assert!(load_pet(&bad, "deskchap").is_err());
         let bad = make_pet(&t.0, "bad3", r#"{"spriteVersionNumber":3}"#, "spritesheet.png", 1536, 2496);
-        assert!(load_pet(&bad, "tamagent").is_err());
+        assert!(load_pet(&bad, "deskchap").is_err());
         let bad = make_pet(&t.0, "bad4", r#"{"spritesheetPath":"../one/spritesheet.png"}"#, "x.png", 1, 1);
-        assert!(load_pet(&bad, "tamagent").is_err());
+        assert!(load_pet(&bad, "deskchap").is_err());
         let bad = make_pet(&t.0, "bad5", r#"{"spritesheetPath":"sheet.gif"}"#, "sheet.gif", 1536, 1872);
-        assert!(load_pet(&bad, "tamagent").is_err());
+        assert!(load_pet(&bad, "deskchap").is_err());
         let bad = make_pet(&t.0, "bad6", "[]", "spritesheet.png", 1536, 1872);
-        assert!(load_pet(&bad, "tamagent").is_err());
+        assert!(load_pet(&bad, "deskchap").is_err());
         // Folder name is the id when pet.json has none.
         let p = load_pet(&make_pet(&t.0, "noid", "{}", "spritesheet.png", 1536, 1872), "bundled").unwrap();
         assert_eq!(p.id, "noid");
@@ -336,22 +341,22 @@ mod tests {
         make_pet(&user, "alpha", r#"{"id":"alpha"}"#, "spritesheet.png", 1536, 1872);
         make_pet(&codex, "alpha", r#"{"id":"alpha","displayName":"Codex alpha"}"#, "spritesheet.png", 1536, 1872);
         make_pet(&codex, "cody", r#"{"id":"cody"}"#, "spritesheet.png", 1536, 1872);
-        make_pet(&bundled, "tama", r#"{"id":"tama","spriteVersionNumber":2}"#, "spritesheet.png", 1536, 2288);
+        make_pet(&bundled, "chap", r#"{"id":"chap","spriteVersionNumber":2}"#, "spritesheet.png", 1536, 2288);
         make_pet(&bundled, "broken", r#"{"id":"broken"}"#, "spritesheet.png", 10, 10);
-        let roots = vec![(user.clone(), "tamagent"), (codex.clone(), "codex"), (bundled.clone(), "bundled")];
+        let roots = vec![(user.clone(), "deskchap"), (codex.clone(), "codex"), (bundled.clone(), "bundled")];
         let (pets, errors) = discover(&roots);
         assert_eq!(errors.len(), 1);
         let ids: Vec<&str> = pets.iter().map(|p| p.id.as_str()).collect();
-        assert_eq!(ids, ["alpha", "zeta", "cody", "tama"]);
-        assert_eq!(pets[0].source, "tamagent");
+        assert_eq!(ids, ["alpha", "zeta", "cody", "chap"]);
+        assert_eq!(pets[0].source, "deskchap");
 
         assert_eq!(select(&pets, "cody").unwrap().id, "cody");
         assert_eq!(select(&pets, "missing").unwrap().id, "alpha");
         assert_eq!(select(&pets, "").unwrap().id, "alpha");
-        let no_user: Vec<PetInfo> = pets.iter().filter(|p| p.source != "tamagent").cloned().collect();
+        let no_user: Vec<PetInfo> = pets.iter().filter(|p| p.source != "deskchap").cloned().collect();
         assert_eq!(select(&no_user, "").unwrap().id, "cody");
         let only_bundled: Vec<PetInfo> = pets.iter().filter(|p| p.source == "bundled").cloned().collect();
-        assert_eq!(select(&only_bundled, "").unwrap().id, "tama");
+        assert_eq!(select(&only_bundled, "").unwrap().id, "chap");
         assert!(select(&[], "").is_none());
 
         let url = atlas_data_url(&pets[3]).unwrap();
@@ -363,7 +368,7 @@ mod tests {
         let mut pets = Vec::new();
         add_builtin(&mut pets);
         let ids: Vec<&str> = pets.iter().map(|p| p.id.as_str()).collect();
-        assert_eq!(ids, ["tama", "pip", "puff", "byte", "smoky"]);
+        assert_eq!(ids, ["chap", "tama", "pip", "puff", "byte", "smoky"]);
         for p in &pets {
             assert_eq!(
                 (p.version, p.rows, p.source, p.builtin, p.pixel_art),
@@ -373,11 +378,11 @@ mod tests {
             );
             assert!(atlas_data_url(p).unwrap().starts_with("data:image/webp;base64,UklGR"), "{}", p.id);
         }
-        assert_eq!(select(&pets, "").unwrap().id, "tama", "Tama stays the default");
+        assert_eq!(select(&pets, "").unwrap().id, "chap", "Chap is the default");
 
         add_builtin(&mut pets);
-        assert_eq!(pets.len(), 5, "only pets no folder had");
-        let mut with_folder_pip = vec![PetInfo { builtin: false, ..pets[1].clone() }];
+        assert_eq!(pets.len(), 6, "only pets no folder had");
+        let mut with_folder_pip = vec![PetInfo { builtin: false, ..pets[2].clone() }];
         add_builtin(&mut with_folder_pip);
         assert_eq!(with_folder_pip.iter().filter(|p| p.id == "pip").count(), 1);
         assert!(!with_folder_pip[0].builtin, "a folder pet wins over the built-in one");
@@ -390,17 +395,17 @@ mod tests {
         let dir = t.0.join("zero");
         std::fs::create_dir_all(&dir).unwrap();
         std::os::unix::fs::symlink("/dev/zero", dir.join("pet.json")).unwrap();
-        assert!(load_pet(&dir, "tamagent").unwrap_err().contains("not a regular file"));
+        assert!(load_pet(&dir, "deskchap").unwrap_err().contains("not a regular file"));
 
         let big = make_pet(&t.0, "big", "{}", "spritesheet.png", 1536, 1872);
         std::fs::write(big.join("pet.json"), format!("{{\"description\":\"{}\"}}", "x".repeat(70 * 1024))).unwrap();
-        assert!(load_pet(&big, "tamagent").unwrap_err().contains("bigger than"));
+        assert!(load_pet(&big, "deskchap").unwrap_err().contains("bigger than"));
 
         let dev = make_pet(&t.0, "dev", "{}", "spritesheet.png", 1536, 1872);
         std::fs::remove_file(dev.join("spritesheet.png")).unwrap();
         std::os::unix::fs::symlink("/dev/zero", dev.join("spritesheet.png")).unwrap();
-        assert!(load_pet(&dev, "tamagent").is_err());
-        let mut p = load_pet(&make_pet(&t.0, "ok", "{}", "spritesheet.png", 1536, 1872), "tamagent").unwrap();
+        assert!(load_pet(&dev, "deskchap").is_err());
+        let mut p = load_pet(&make_pet(&t.0, "ok", "{}", "spritesheet.png", 1536, 1872), "deskchap").unwrap();
         p.sheet = PathBuf::from("/dev/zero");
         assert!(atlas_data_url(&p).is_err());
     }

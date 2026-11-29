@@ -1,15 +1,20 @@
-# Puff artwork: CC0 1.0
+# Puff artwork: CC BY 4.0
 
 Puff is a small pufferfish that floats next to your desktop and keeps an eye on
-Claude Code. It is an original character, made for Tamagent.
+Claude Code. It is an original character, made for Deskchap.
 
-The Puff artwork is dedicated to the public domain under
-[CC0 1.0 Universal](https://creativecommons.org/publicdomain/zero/1.0/legalcode).
-To the extent possible under law, the Tamagent authors have waived all copyright and
-related or neighboring rights to it. You can copy, change, share and use it, also
-commercially, without asking.
+Copyright (c) Lukash Magalinski. From version 1.0.0 of Deskchap, the Puff artwork
+is licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/legalcode)
+(Creative Commons Attribution 4.0 International). You can copy, change, share and
+use it, also commercially, if you give credit:
+"Puff by Lukash Magalinski, from Deskchap (https://github.com/lukamaga/deskchap)",
+link to the license and say if you changed it.
 
-This covers the Puff images that `make_puff.py` makes:
+Copies published before version 1.0.0 stay under
+[CC0 1.0 Universal](https://creativecommons.org/publicdomain/zero/1.0/legalcode),
+as they were released.
 
-- `spritesheet.webp` (this folder)
-- `sheet.png`, `preview.gif` and `hero.png`
+This covers the Puff images that `tools/make_puff.py` makes:
+
+- `pets/puff/spritesheet.webp` (this folder)
+- `docs/media/puff-sheet.png`, `docs/media/puff-preview.gif` and `docs/media/puff-hero.png`

@@ -12,7 +12,8 @@ from PIL import Image, ImageDraw, ImageFont
 
 ROOT = Path(__file__).resolve().parent.parent
 PETS = [
-    ("tama", "Tama", "egg, the default"),
+    ("chap", "Chap", "robot, the default"),
+    ("tama", "Tama", "egg"),
     ("pip", "Pip", "coral octopus"),
     ("puff", "Puff", "pufferfish"),
     ("byte", "Byte", "retro computer"),

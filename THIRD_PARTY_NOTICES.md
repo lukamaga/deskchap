@@ -1,13 +1,13 @@
 # Third-party notices
 
-Tamagent's own code is under the MIT License ([LICENSE](LICENSE)). The Tama artwork is under CC0 1.0 ([pets/tama/LICENSE.md](pets/tama/LICENSE.md)). This file lists the work by others that Tamagent uses or learned from.
+Deskchap's own code is under the MIT License ([LICENSE](LICENSE)), except `tools/make_chap.py`, which holds Chap's pixel art as code and is under CC BY-NC-ND 4.0 like Chap. The pet artwork has its own licenses: Chap is under CC BY-NC-ND 4.0 ([pets/chap/LICENSE.md](pets/chap/LICENSE.md)), and Tama, Pip, Puff, Byte and Smoky are under CC BY 4.0 (each pet's `LICENSE.md` in [pets/](pets)). This file lists the work by others that Deskchap uses or learned from.
 
 ## Ideas and formats
 
-| Source | License | What Tamagent takes from it |
+| Source | License | What Deskchap takes from it |
 |---|---|---|
-| [kill4n/codepets](https://github.com/kill4n/codepets), `src-tauri/src/focus.rs` | MIT | The idea of walking the parent processes of a terminal session up to the outermost `.app` bundle and activating it with `open`, which needs no Automation permission. Tamagent reimplements it in [`app/src-tauri/src/focus.rs`](app/src-tauri/src/focus.rs), with a credit in the code. No code was copied. |
-| Codex pet format, from OpenAI's `hatch-pet` skill for Codex | Apache-2.0 | The layout of `pet.json` and of the sprite sheet: cell size, rows, frame counts, frame durations and look directions. Tamagent reads this format; it copies no code or art from the skill or from Codex. |
+| [kill4n/codepets](https://github.com/kill4n/codepets), `src-tauri/src/focus.rs` | MIT | The idea of walking the parent processes of a terminal session up to the outermost `.app` bundle and activating it with `open`, which needs no Automation permission. Deskchap reimplements it in [`app/src-tauri/src/focus.rs`](app/src-tauri/src/focus.rs), with a credit in the code. No code was copied. |
+| Codex pet format, from OpenAI's `hatch-pet` skill for Codex | Apache-2.0 | The layout of `pet.json` and of the sprite sheet: cell size, rows, frame counts, frame durations and look directions. Deskchap reads this format; it copies no code or art from the skill or from Codex. |
 
 ## Rust crates
 
@@ -60,9 +60,9 @@ Build tools only. Nothing from npm ships in the app: the pet window is plain HTM
 
 | Component | Notes |
 |---|---|
-| WebView2 (Windows), WKWebView (macOS) | The system webviews that draw the pet window. They are part of the operating system and are not shipped with Tamagent. |
-| `curl`, `sh`, `tar`, `shasum` or `sha256sum` | System tools the plugin scripts call. They are not shipped with Tamagent. |
+| WebView2 (Windows), WKWebView (macOS) | The system webviews that draw the pet window. They are part of the operating system and are not shipped with Deskchap. |
+| `curl`, `sh`, `tar`, `shasum` or `sha256sum` | System tools the plugin scripts call. They are not shipped with Deskchap. |
 
 ## Trademarks
 
-Claude and Claude Code are trademarks of Anthropic. Codex is a trademark of OpenAI. Tamagent is an independent project and is not affiliated with either company.
+Claude and Claude Code are trademarks of Anthropic. Codex is a trademark of OpenAI. Deskchap is an independent project and is not affiliated with either company.

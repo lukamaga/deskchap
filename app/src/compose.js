@@ -238,7 +238,7 @@ new ResizeObserver(() => {
 async function init() {
   changed();
   await listen("compose-open", (e) => open(e.payload || {}));
-  open(window.__TAMAGENT_COMPOSE__ || {});
+  open(window.__DESKCHAP_COMPOSE__ || {});
 }
 
 init();

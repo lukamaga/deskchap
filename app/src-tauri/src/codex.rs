@@ -1,7 +1,7 @@
-//! Watch Codex sessions: Tamagent's hook script and its groups in Codex's
+//! Watch Codex sessions: Deskchap's hook script and its groups in Codex's
 //! `hooks.json`.
 //!
-//! `enable` writes the hook script (`~/.tamagent/codex-hook.sh`, on Windows
+//! `enable` writes the hook script (`~/.deskchap/codex-hook.sh`, on Windows
 //! `codex-hook.ps1`) and adds one hook group per event to `~/.codex/hooks.json`,
 //! after the groups already there, so their trust keys stay the same. `CODEX_HOME` is not read: an app started from Finder or at
 //! login does not get the shell's variables, so the folder would depend on how
@@ -25,8 +25,13 @@ use std::path::{Path, PathBuf};
 const SCRIPT: &str = include_str!("../resources/codex-hook.sh");
 #[cfg(windows)]
 const SCRIPT: &str = include_str!("../resources/codex-hook.ps1");
+const SCRIPT_NAME: &str = if cfg!(windows) { "codex-hook.ps1" } else { "codex-hook.sh" };
+/// The copy of `hooks.json` from just before a change, next to it.
+const BACKUP: &str = "hooks.json.deskchap-backup";
+/// What follows the program in the Windows command, before the script.
+const POWERSHELL_ARGS: &str = "-NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File";
 
-/// The events Tamagent hooks, each with its handler timeout in seconds.
+/// The events Deskchap hooks, each with its handler timeout in seconds.
 const EVENTS: [(&str, u32); 9] = [
     ("SessionStart", 5),
     ("UserPromptSubmit", 5),
@@ -41,7 +46,7 @@ const EVENTS: [(&str, u32); 9] = [
 
 /// What `enable` did.
 pub struct EnableOutcome {
-    /// The hooks file that holds Tamagent's groups.
+    /// The hooks file that holds Deskchap's groups.
     pub hooks_file: PathBuf,
     /// The copy of the hooks file from just before this change, when there was one.
     pub backup: Option<PathBuf>,
@@ -50,19 +55,19 @@ pub struct EnableOutcome {
     pub needs_trust: bool,
 }
 
-/// Writes the hook script and adds Tamagent's groups to Codex's `hooks.json`.
+/// Writes the hook script and adds Deskchap's groups to Codex's `hooks.json`.
 /// Refuses a file that is not valid JSON or has top-level keys Codex does not
 /// allow, and leaves it as it is.
 pub fn enable(home: &Path) -> Result<EnableOutcome, String> {
     enable_in(home, &codex_dir(home))
 }
 
-/// Removes Tamagent's groups from Codex's `hooks.json`.
+/// Removes Deskchap's groups from Codex's `hooks.json`.
 pub fn disable(home: &Path) -> Result<(), String> {
     disable_in(home, &codex_dir(home))
 }
 
-/// Whether Codex's `hooks.json` has any of Tamagent's groups.
+/// Whether Codex's `hooks.json` has any of Deskchap's groups.
 pub fn is_enabled(home: &Path) -> bool {
     is_enabled_in(home, &codex_dir(home))
 }
@@ -73,16 +78,33 @@ fn codex_dir(home: &Path) -> PathBuf {
 
 fn enable_in(home: &Path, codex: &Path) -> Result<EnableOutcome, String> {
     let hooks_file = codex.join("hooks.json");
-    let backup = codex.join("hooks.json.tamagent-backup");
+    let backup = codex.join(BACKUP);
     let existing = read(&hooks_file)?;
     let existed = existing.is_some();
     let mut file = existing.unwrap_or_default();
     let command = hook_command(home)?;
+    write_script(home)?;
+    let changed = add_ours(&mut file, &command)?;
+    // The file as it is now, replacing an older copy.
+    let backup = (changed && existed).then_some(backup);
+    if let Some(b) = &backup {
+        fs::copy(&hooks_file, b).map_err(|e| format!("Cannot write {}: {e}", b.display()))?;
+    }
+    if changed {
+        save(&hooks_file, &file)?;
+    }
+    Ok(EnableOutcome { hooks_file, backup, needs_trust: true })
+}
 
+fn write_script(home: &Path) -> Result<(), String> {
     let script = script_path(home);
     write_atomic(&script, SCRIPT.as_bytes(), executable())
-        .map_err(|e| format!("Cannot write {}: {e}", script.display()))?;
+        .map_err(|e| format!("Cannot write {}: {e}", script.display()))
+}
 
+/// Adds our group to each of our events that has none, after the groups
+/// already there. Returns true when it added any.
+fn add_ours(file: &mut HooksFile, command: &str) -> Result<bool, String> {
     let mut changed = false;
     for (event, timeout) in EVENTS {
         let i = match file.events.iter().position(|(name, _)| name == event) {
@@ -93,20 +115,12 @@ fn enable_in(home: &Path, codex: &Path) -> Result<EnableOutcome, String> {
             }
         };
         let groups = &mut file.events[i].1;
-        if !groups.iter().any(|group| is_ours(group, &command)) {
-            groups.push(our_group(&command, timeout).map_err(|e| e.to_string())?);
+        if !groups.iter().any(|group| is_ours(group, command)) {
+            groups.push(our_group(command, timeout).map_err(|e| e.to_string())?);
             changed = true;
         }
     }
-    // The file as it is now, replacing an older copy.
-    let backup = (changed && existed).then_some(backup);
-    if let Some(b) = &backup {
-        fs::copy(&hooks_file, b).map_err(|e| format!("Cannot write {}: {e}", b.display()))?;
-    }
-    if changed {
-        save(&hooks_file, &file)?;
-    }
-    Ok(EnableOutcome { hooks_file, backup, needs_trust: true })
+    Ok(changed)
 }
 
 fn disable_in(home: &Path, codex: &Path) -> Result<(), String> {
@@ -137,8 +151,7 @@ fn is_enabled_in(home: &Path, codex: &Path) -> bool {
 }
 
 fn script_path(home: &Path) -> PathBuf {
-    let name = if cfg!(windows) { "codex-hook.ps1" } else { "codex-hook.sh" };
-    home.join(".tamagent").join(name)
+    home.join(".deskchap").join(SCRIPT_NAME)
 }
 
 /// The handler's command for this system.
@@ -174,10 +187,10 @@ fn windows_command(script: &Path, system_root: &str) -> Result<String, String> {
     let program = format!(r"{system_root}\System32\WindowsPowerShell\v1.0\powershell.exe");
     let plain = program.bytes().all(|b| b.is_ascii_alphanumeric() || b"\\:._-".contains(&b));
     let program = if plain { program.as_str() } else { "powershell.exe" };
-    Ok(format!("{program} -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File \"{path}\""))
+    Ok(format!("{program} {POWERSHELL_ARGS} \"{path}\""))
 }
 
-/// A group is Tamagent's when it has handlers and each runs our command.
+/// A group is Deskchap's when it has handlers and each runs our command.
 fn is_ours(group: &RawValue, command: &str) -> bool {
     let Ok(group) = serde_json::from_str::<Value>(group.get()) else {
         return false;
@@ -294,7 +307,7 @@ fn read(path: &Path) -> Result<Option<HooksFile>, String> {
     match fs::read_to_string(path) {
         Ok(text) => HooksFile::parse(&text)
             .map(Some)
-            .map_err(|why| format!("{} {why}. Tamagent did not change it.", path.display())),
+            .map_err(|why| format!("{} {why}. Deskchap did not change it.", path.display())),
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
         Err(e) => Err(format!("Cannot read {}: {e}", path.display())),
     }
@@ -316,7 +329,7 @@ fn write_atomic(path: &Path, bytes: &[u8], permissions: Option<fs::Permissions>)
     if let Some(dir) = path.parent() {
         fs::create_dir_all(dir)?;
     }
-    let tmp = path.with_extension(format!("tamagent-{}.tmp", std::process::id()));
+    let tmp = path.with_extension(format!("deskchap-{}.tmp", std::process::id()));
     let result = fs::write(&tmp, bytes)
         .and_then(|()| permissions.map_or(Ok(()), |p| fs::set_permissions(&tmp, p)))
         .and_then(|()| fs::rename(&tmp, path));
@@ -348,7 +361,7 @@ mod tests {
         }
     }
     fn tmp(name: &str) -> Tmp {
-        let d = std::env::temp_dir().join(format!("tamagent-codex-{}-{name}", std::process::id()));
+        let d = std::env::temp_dir().join(format!("deskchap-codex-{}-{name}", std::process::id()));
         let _ = fs::remove_dir_all(&d);
         fs::create_dir_all(&d).unwrap();
         Tmp(d)
@@ -439,8 +452,8 @@ mod tests {
         assert!(!is_enabled_in(home, &codex));
 
         let out = enable_in(home, &codex).unwrap();
-        assert_eq!(out.backup, Some(codex.join("hooks.json.tamagent-backup")));
-        assert_eq!(fs::read_to_string(codex.join("hooks.json.tamagent-backup")).unwrap(), USER_FILE);
+        assert_eq!(out.backup, Some(codex.join("hooks.json.deskchap-backup")));
+        assert_eq!(fs::read_to_string(codex.join("hooks.json.deskchap-backup")).unwrap(), USER_FILE);
 
         let text = hooks_text(home);
         let v = hooks_value(home);
@@ -466,11 +479,11 @@ mod tests {
         fs::write(codex.join("hooks.json"), USER_FILE).unwrap();
         enable_in(home, &codex).unwrap();
         let first = hooks_text(home);
-        fs::write(codex.join("hooks.json.tamagent-backup"), "kept").unwrap();
+        fs::write(codex.join("hooks.json.deskchap-backup"), "kept").unwrap();
         let out = enable_in(home, &codex).unwrap();
         assert_eq!(hooks_text(home), first);
         assert!(out.backup.is_none(), "nothing changed, so no backup to name");
-        assert_eq!(fs::read_to_string(codex.join("hooks.json.tamagent-backup")).unwrap(), "kept");
+        assert_eq!(fs::read_to_string(codex.join("hooks.json.deskchap-backup")).unwrap(), "kept");
     }
 
     #[test]
@@ -478,7 +491,7 @@ mod tests {
         let t = tmp("backup");
         let home = &t.0;
         let codex = home.join(".codex");
-        let backup = codex.join("hooks.json.tamagent-backup");
+        let backup = codex.join("hooks.json.deskchap-backup");
         fs::create_dir_all(&codex).unwrap();
         fs::write(codex.join("hooks.json"), USER_FILE).unwrap();
         enable_in(home, &codex).unwrap();
@@ -535,13 +548,13 @@ mod tests {
         for bad in ["{ \"hooks\": ", "", "[]", r#"{"hooks":[]}"#, r#"{"hooks":{"Stop":{}}}"#] {
             fs::write(codex.join("hooks.json"), bad).unwrap();
             let err = enable_in(home, &codex).err().unwrap();
-            assert!(err.contains("Tamagent did not change it"), "{err}");
+            assert!(err.contains("Deskchap did not change it"), "{err}");
             assert_eq!(hooks_text(home), bad);
             assert!(disable_in(home, &codex).is_err());
             assert!(!is_enabled_in(home, &codex));
         }
-        assert!(!codex.join("hooks.json.tamagent-backup").exists());
-        assert!(!home.join(".tamagent").exists());
+        assert!(!codex.join("hooks.json.deskchap-backup").exists());
+        assert!(!home.join(".deskchap").exists());
     }
 
     #[test]
@@ -560,26 +573,26 @@ mod tests {
     #[test]
     fn quotes_a_path_with_spaces() {
         let sh = |p: &str| unix_command(Path::new(p)).unwrap();
-        assert_eq!(sh("/Users/ann/.tamagent/codex-hook.sh"), "/Users/ann/.tamagent/codex-hook.sh");
-        assert_eq!(sh("/Users/a b'c/.tamagent/codex-hook.sh"), r"'/Users/a b'\''c/.tamagent/codex-hook.sh'");
+        assert_eq!(sh("/Users/ann/.deskchap/codex-hook.sh"), "/Users/ann/.deskchap/codex-hook.sh");
+        assert_eq!(sh("/Users/a b'c/.deskchap/codex-hook.sh"), r"'/Users/a b'\''c/.deskchap/codex-hook.sh'");
 
         let ps = r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File";
         let win = |p: &str, root: &str| windows_command(Path::new(p), root);
         assert_eq!(
-            win(r"C:\Users\Ann Lee\.tamagent\codex-hook.ps1", r"C:\Windows").unwrap(),
-            format!(r#"{ps} "C:\Users\Ann Lee\.tamagent\codex-hook.ps1""#)
+            win(r"C:\Users\Ann Lee\.deskchap\codex-hook.ps1", r"C:\Windows").unwrap(),
+            format!(r#"{ps} "C:\Users\Ann Lee\.deskchap\codex-hook.ps1""#)
         );
         // A system folder that needs quotes: PowerShell from PATH instead.
-        assert!(win(r"C:\Users\ann\.tamagent\codex-hook.ps1", r"D:\My Windows")
+        assert!(win(r"C:\Users\ann\.deskchap\codex-hook.ps1", r"D:\My Windows")
             .unwrap()
             .starts_with("powershell.exe -NoLogo "));
         for bad in ["100%", "a$b", "a`b"] {
-            let err = win(&format!(r"C:\Users\{bad}\.tamagent\codex-hook.ps1"), r"C:\Windows").unwrap_err();
+            let err = win(&format!(r"C:\Users\{bad}\.deskchap\codex-hook.ps1"), r"C:\Windows").unwrap_err();
             assert!(err.contains("the shell would change"), "{err}");
         }
     }
 
-    /// Runs Tamagent's hook command the way Codex does (`cmd.exe /C` with the
+    /// Runs Deskchap's hook command the way Codex does (`cmd.exe /C` with the
     /// command in quotes on Windows, a shell elsewhere) with `input` on stdin
     /// and `url` as the app. Returns the HTTP request the server got, if any,
     /// and how long the hook took.
@@ -640,7 +653,7 @@ mod tests {
         shell.arg("-c").arg(&command);
         let started = Instant::now();
         let mut child = shell
-            .env("TAMAGENT_URL", url)
+            .env("DESKCHAP_URL", url)
             .env("HOME", home)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -662,7 +675,7 @@ mod tests {
         let (head, body) = request.split_once("\r\n\r\n").unwrap();
         let head = head.to_lowercase();
         assert!(head.starts_with("post /hook http/1.1\r\n"), "{head}");
-        assert!(head.contains("\r\nx-tamagent-token: tokcx"), "{head}");
+        assert!(head.contains("\r\nx-deskchap-token: tokcx"), "{head}");
         assert!(head.contains("\r\ncontent-type: application/json"), "{head}");
         assert!(!head.contains("\r\norigin:"), "{head}");
         body
@@ -673,7 +686,7 @@ mod tests {
         let t = tmp("run hook");
         let home = &t.0;
         enable_in(home, &home.join(".codex")).unwrap();
-        fs::write(home.join(".tamagent/hook-header"), "X-Tamagent-Token: tokcx\n").unwrap();
+        fs::write(home.join(".deskchap/hook-header"), "X-Deskchap-Token: tokcx\n").unwrap();
         let post = |input: &[u8]| {
             let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
             let url = format!("http://{}", listener.local_addr().unwrap());

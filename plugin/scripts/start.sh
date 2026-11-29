@@ -1,5 +1,5 @@
 #!/bin/sh
-# Tamagent hook for SessionStart: make sure the Tamagent app runs and pass it
+# Deskchap hook for SessionStart: make sure the Deskchap app runs and pass it
 # the plugin settings from /config.
 #
 # 1. If /health answers, post the settings and exit.
@@ -15,9 +15,9 @@
 
 exec </dev/null >/dev/null 2>&1
 
-base="${TAMAGENT_URL:-http://127.0.0.1:47823}"
+base="${DESKCHAP_URL:-http://127.0.0.1:47823}"
 base="${base%/}"
-release_url="https://github.com/lukamaga/tamagent/releases/latest/download"
+release_url="https://github.com/lukamaga/deskchap/releases/latest/download"
 
 command -v curl >/dev/null 2>&1 || exit 0
 
@@ -52,18 +52,18 @@ local_curl() {
 }
 
 healthy() {
-  local_curl --max-time 1 "$base/health" | grep -q '"name" *: *"tamagent"'
+  local_curl --max-time 1 "$base/health" | grep -q '"name" *: *"deskchap"'
 }
 
 # The app's token header file (see emit.sh), as a path curl can open.
 header_file() {
   if [ "$os" = windows ]; then
-    f="${USERPROFILE:-$HOME}/.tamagent/hook-header"
+    f="${USERPROFILE:-$HOME}/.deskchap/hook-header"
     if command -v cygpath >/dev/null 2>&1; then
       f="$(cygpath -m "$f")"
     fi
   else
-    f="$HOME/.tamagent/hook-header"
+    f="$HOME/.deskchap/hook-header"
   fi
   if [ -f "$f" ]; then
     printf '%s\n' "$f"
@@ -117,26 +117,26 @@ windows_local_dir() {
   fi
 }
 
-# Where a download is installed. The NSIS setup uses $LOCALAPPDATA/Tamagent.
+# Where a download is installed. The NSIS setup uses $LOCALAPPDATA/Deskchap.
 windows_install_dir() {
-  printf '%s/Programs/Tamagent\n' "$(windows_local_dir)"
+  printf '%s/Programs/Deskchap\n' "$(windows_local_dir)"
 }
 
 # Sets $app to the installed app, or returns 1.
 find_app() {
-  if [ -n "${TAMAGENT_APP:-}" ]; then
-    app="$(unix_path "$TAMAGENT_APP")"
+  if [ -n "${DESKCHAP_APP:-}" ]; then
+    app="$(unix_path "$DESKCHAP_APP")"
     [ -e "$app" ]
     return
   fi
   case "$os" in
     macos)
-      for app in "$HOME/Applications/Tamagent.app" "/Applications/Tamagent.app"; do
+      for app in "$HOME/Applications/Deskchap.app" "/Applications/Deskchap.app"; do
         [ -d "$app" ] && return 0
       done
       ;;
     windows)
-      for app in "$(windows_local_dir)/Tamagent/Tamagent.exe" "$(windows_install_dir)/Tamagent.exe"; do
+      for app in "$(windows_local_dir)/Deskchap/Deskchap.exe" "$(windows_install_dir)/Deskchap.exe"; do
         [ -f "$app" ] && return 0
       done
       ;;
@@ -186,12 +186,12 @@ fetch() {
 # Downloads, checks and installs the release. Sets $app, or returns 1.
 download_and_install() {
   case "$os" in
-    macos) asset="Tamagent-macos-universal.app.tar.gz" ;;
-    windows) asset="Tamagent-windows-x64.exe" ;;
+    macos) asset="Deskchap-macos-universal.app.tar.gz" ;;
+    windows) asset="Deskchap-windows-x64.exe" ;;
     *) return 1 ;;
   esac
 
-  data="$(unix_path "${CLAUDE_PLUGIN_DATA:-$HOME/.tamagent}")"
+  data="$(unix_path "${CLAUDE_PLUGIN_DATA:-$HOME/.deskchap}")"
   data="${data%/}"
   mkdir -p "$data" || return 1
 
@@ -260,13 +260,13 @@ install_locked() {
         fi
       done
       [ -n "$src" ] || return 1
-      app="$HOME/Applications/Tamagent.app"
+      app="$HOME/Applications/Deskchap.app"
       mkdir -p "$HOME/Applications" || return 1
       ;;
     windows)
       src="$tmp/$asset"
       dir="$(windows_install_dir)"
-      app="$dir/Tamagent.exe"
+      app="$dir/Deskchap.exe"
       mkdir -p "$dir" || return 1
       ;;
   esac
@@ -285,7 +285,7 @@ fi
 app=""
 if find_app; then
   launch "$app"
-elif [ -z "${TAMAGENT_APP:-}" ] && [ -z "${TAMAGENT_NO_DOWNLOAD+x}" ] && download_and_install; then
+elif [ -z "${DESKCHAP_APP:-}" ] && [ -z "${DESKCHAP_NO_DOWNLOAD+x}" ] && download_and_install; then
   launch "$app"
 else
   exit 0

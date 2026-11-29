@@ -1,6 +1,6 @@
-"""Starts a built Tamagent binary and checks it end to end.
+"""Starts a built Deskchap binary and checks it end to end.
 
-Usage: python tests/app/smoke.py <path to Tamagent or Tamagent.exe>
+Usage: python tests/app/smoke.py <path to Deskchap or Deskchap.exe>
 
 It runs the app on a free port with an empty session registry, adds one fake
 live session for this Python process, posts hook events like the plugin does
@@ -9,7 +9,7 @@ opinion: a fake `codex` first on PATH reviews a task in a temporary git
 repository, and no real Codex ever runs. Only the standard library is used, so
 it runs the same on the macOS and Windows CI runners.
 
-Quit a running Tamagent first when you run this on your own machine: a second
+Quit a running Deskchap first when you run this on your own machine: a second
 copy only tells the running one to show the pet, then exits. On macOS and
 Linux the app gets a temporary HOME, so your settings and token stay as they
 are. On Windows the app finds the home folder through the system, not HOME.
@@ -95,7 +95,7 @@ def main():
 
     port = free_port()
     base = f"http://127.0.0.1:{port}"
-    config_dir = Path(tempfile.mkdtemp(prefix="tamagent-smoke-"))
+    config_dir = Path(tempfile.mkdtemp(prefix="deskchap-smoke-"))
     sessions = config_dir / "sessions"
     sessions.mkdir()
     started = int(time.time() * 1000)
@@ -122,7 +122,7 @@ def main():
 
     write_registry("busy")
 
-    env = dict(os.environ, TAMAGENT_PORT=str(port), CLAUDE_CONFIG_DIR=str(config_dir))
+    env = dict(os.environ, DESKCHAP_PORT=str(port), CLAUDE_CONFIG_DIR=str(config_dir))
     home = Path.home()
     review = os.name != "nt"
     if os.name != "nt":
@@ -146,7 +146,7 @@ def main():
         env["FAKE_CODEX_LOG"] = str(config_dir / "codex-log")
         env["CODEX_HOME"] = str(config_dir / "codex-home")  # a real Codex found by mistake is not logged in
         app_dir = "Library/Application Support" if sys.platform == "darwin" else ".config"
-        settings = home / app_dir / "com.lukamaga.tamagent" / "settings.json"
+        settings = home / app_dir / "com.lukamaga.deskchap" / "settings.json"
         settings.parent.mkdir(parents=True)
         so = {"codexReviewsClaude": "auto", "codexConfirmed": True}
         settings.write_text(json.dumps({"secondOpinion": so}))
@@ -159,19 +159,19 @@ def main():
             lambda: request(base, "GET", "/health")[1] if app.poll() is None else sys.exit("the app exited"),
             TIMEOUT,
         )
-        assert health["name"] == "tamagent", health
+        assert health["name"] == "deskchap", health
         print(f"ok   /health answers, version {health['version']}")
 
-        token_file = home / ".tamagent" / "hook-header"
+        token_file = home / ".deskchap" / "hook-header"
         line = wait_for("the token file", lambda: token_file.exists() and token_file.read_text().strip())
         name, _, value = line.partition(":")
-        assert name.strip() == "X-Tamagent-Token" and len(value.strip()) == 64, "unexpected token file"
-        auth = {"X-Tamagent-Token": value.strip()}
-        key = (home / ".tamagent" / "outbox-key").read_text().strip()
+        assert name.strip() == "X-Deskchap-Token" and len(value.strip()) == 64, "unexpected token file"
+        auth = {"X-Deskchap-Token": value.strip()}
+        key = (home / ".deskchap" / "outbox-key").read_text().strip()
         assert len(key) == 64 and key != value.strip(), "unexpected outbox key file"
         if os.name != "nt":
             for f in ("hook-header", "outbox-key"):
-                assert (home / ".tamagent" / f).stat().st_mode & 0o777 == 0o600, f"{f} is not 0600"
+                assert (home / ".deskchap" / f).stat().st_mode & 0o777 == 0o600, f"{f} is not 0600"
         print("ok   token and outbox key files written")
 
         assert request(base, "GET", "/state")[0] == 401
@@ -182,7 +182,7 @@ def main():
             return request(base, "GET", "/state", headers=auth)[1]
 
         s = wait_for("the registry session", lambda: (lambda d: d if d and d["sessions"] else None)(state()))
-        assert s["petId"] == "tama", f"pet {s['petId']}"
+        assert s["petId"] == "chap", f"pet {s['petId']}"
         print(f"ok   pet {s['petId']} loaded, registry session seen: {s['sessions'][0].get('label')}")
         wait_for("running from the busy registry session", lambda: state()["pet"]["state"] == "running")
         print("ok   busy session shows running")

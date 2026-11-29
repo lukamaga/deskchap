@@ -284,7 +284,7 @@ mod tests {
 
     #[test]
     fn load_and_save_round_trip() {
-        let dir = std::env::temp_dir().join(format!("tamagent-settings-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("deskchap-settings-{}", std::process::id()));
         let path = dir.join("settings.json");
         assert_eq!(load(&path), Settings::default());
         let s = Settings {

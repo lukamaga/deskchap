@@ -4,14 +4,15 @@
     python3 tools/make_demo.py            # write docs/media/demo.gif
     python3 tools/make_demo.py --frames DIR  # also write every frame as PNG
 
-Tama sits on a desktop next to a terminal with two Claude Code sessions,
+Chap sits on a desktop next to a terminal with two Claude Code sessions,
 "my-app" and "api". The pet goes through the states the app shows: it waves
 when a session starts, jumps and works while Claude works, asks for you at a
 permission prompt, reviews a finished turn, follows the cursor with its eyes,
 opens the session on click and shows a failed turn.
 
-The sprites come from the real atlas, pets/tama/spritesheet.webp, and every
-frame lasts as long as in docs/architecture.md. The bubble is drawn like the
+The sprites come from the real atlas, pets/chap/spritesheet.webp, and every
+frame lasts as long as in docs/architecture.md. The colours are the Graphite
+look of the banner and the app icon: a dark wallpaper with a soft blue glow. The bubble is drawn like the
 app's bubble (app/src/style.css) and placed like app/src/main.js places it.
 Only Pillow is needed. The fonts are the macOS system fonts when they exist,
 else DejaVu, else Pillow's built-in font.
@@ -82,15 +83,20 @@ TERM_X, TERM_Y, TERM_W, TERM_H = 28, 30, 384, 184
 TAB_H = 28
 TABS = [("my-app", 98, 70), ("api", 172, 52)]  # name, x offset, width
 
-# Colours.
-DESK_TOP = (250, 236, 224)
-DESK_BOTTOM = (238, 222, 236)
-TERM_BG = (38, 30, 43)
-TERM_BAR = (52, 42, 58)
-TAB_ON = (70, 58, 77)
-PROMPT = "#ff8f6b"
-FG = "#efe4ea"
-DIM = "#a597a9"
+# Colours: the Graphite look.
+DESK_TOP = (52, 56, 66)
+DESK_BOTTOM = (24, 26, 31)
+DESK_GLOWS = [
+    # ellipse, colour: a blue glow at the top right, a grey one at the bottom left
+    ((470, -120, 820, 150), (76, 194, 255, 70)),
+    ((-140, 120, 260, 400), (120, 130, 160, 60)),
+]
+TERM_BG = (15, 17, 22)
+TERM_BAR = (27, 30, 37)
+TAB_ON = (46, 51, 62)
+PROMPT = "#4cc2ff"
+FG = "#e6e9ef"
+DIM = "#878e9d"
 ASK = "#ffd65c"
 OK = "#8fd365"
 ERR = "#ff7b72"
@@ -168,7 +174,7 @@ def shadow_layer(size: tuple[int, int], box, radius: float, alpha: int, blur: fl
 
 
 def desktop() -> Image.Image:
-    """A soft, warm wallpaper."""
+    """A dark graphite wallpaper with soft glows."""
     img = Image.new("RGB", (W, H))
     px = img.load()
     for y in range(H):
@@ -177,9 +183,8 @@ def desktop() -> Image.Image:
             px[x, y] = tuple(round(a + (b - a) * t) for a, b in zip(DESK_TOP, DESK_BOTTOM))
     blobs = Image.new("RGBA", (W, H), (0, 0, 0, 0))
     d = ImageDraw.Draw(blobs)
-    d.ellipse((470, -120, 820, 150), fill=(255, 196, 128, 120))
-    d.ellipse((560, 150, 860, 380), fill=(240, 112, 86, 60))
-    d.ellipse((-140, 120, 260, 400), fill=(200, 170, 225, 80))
+    for box, colour in DESK_GLOWS:
+        d.ellipse(box, fill=colour)
     blobs = blobs.filter(ImageFilter.GaussianBlur(60))
     return Image.alpha_composite(img.convert("RGBA"), blobs)
 
@@ -347,7 +352,7 @@ CURSOR = cursor_sprite()
 def ripple_layer(x: float, y: float, r: float, alpha: int) -> Image.Image:
     big = Image.new("RGBA", (W * 2, H * 2), (0, 0, 0, 0))
     ImageDraw.Draw(big).ellipse(
-        ((x - r) * 2, (y - r) * 2, (x + r) * 2, (y + r) * 2), outline=(240, 112, 86, alpha), width=4
+        ((x - r) * 2, (y - r) * 2, (x + r) * 2, (y + r) * 2), outline=hexrgb(PROMPT) + (alpha,), width=4
     )
     return big.resize((W, H), Image.LANCZOS)
 
@@ -580,7 +585,7 @@ def main() -> int:
     args = ap.parse_args()
 
     root = Path(args.root)
-    pet = Pet(root / "pets/tama/spritesheet.webp")
+    pet = Pet(root / "pets/chap/spritesheet.webp")
     film = storyboard()
     frames = render(film, pet)
     durations = [fr["ms"] for fr in film.frames]

@@ -114,7 +114,7 @@ impl TempFile {
     fn new(kind: &str) -> TempFile {
         static NEXT: AtomicU64 = AtomicU64::new(0);
         let n = NEXT.fetch_add(1, Ordering::Relaxed);
-        TempFile(std::env::temp_dir().join(format!("tamagent-{kind}-{}-{n}", std::process::id())))
+        TempFile(std::env::temp_dir().join(format!("deskchap-{kind}-{}-{n}", std::process::id())))
     }
 }
 
@@ -466,7 +466,7 @@ mod tests {
     }
 
     fn repo(name: &str) -> Repo {
-        let dir = std::env::temp_dir().join(format!("tamagent-snap-{}-{name}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("deskchap-snap-{}-{name}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(dir.join("src")).unwrap();
         let r = Repo(dir);
@@ -545,7 +545,7 @@ mod tests {
 
     #[test]
     fn a_folder_without_git_is_not_a_work_tree() {
-        let dir = std::env::temp_dir().join(format!("tamagent-snap-{}-plain", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("deskchap-snap-{}-plain", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
         // The temp folder itself may be inside a repository on some machines.
         if dir.ancestors().all(|a| !a.join(".git").exists()) {
@@ -557,7 +557,7 @@ mod tests {
 
     #[test]
     fn submodules_and_inner_repositories_are_left_out() {
-        let dir = std::env::temp_dir().join(format!("tamagent-snap-{}-sub", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("deskchap-snap-{}-sub", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         let r = Repo(dir);
         let (lib, top) = (r.0.join("lib"), r.0.join("main"));
@@ -611,7 +611,7 @@ mod tests {
 
     #[test]
     fn a_fresh_repository_without_an_index() {
-        let dir = std::env::temp_dir().join(format!("tamagent-snap-{}-fresh", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("deskchap-snap-{}-fresh", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         let r = Repo(dir);

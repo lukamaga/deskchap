@@ -1,4 +1,4 @@
-//! Tamagent: a desktop pet for Claude Code.
+//! Deskchap: a desktop pet for Claude Code.
 //!
 //! Threads: the HTTP server, the registry reader (1 s), the visibility check (2 s),
 //! the cursor poll (40 ms near the pet, else 100 ms) and the second opinion's git
@@ -47,7 +47,7 @@ use tauri_plugin_autostart::ManagerExt;
 
 const PET_WINDOW: &str = "pet";
 const SIZE_WINDOW: &str = "size";
-const TRAY_ID: &str = "tamagent";
+const TRAY_ID: &str = "deskchap";
 
 fn now_ms() -> i64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)
@@ -78,7 +78,7 @@ struct Core {
     outbox: outbox::Outbox,
     /// A short bubble such as "Sent · label" and when it ends (ms since epoch).
     note: Option<(String, i64)>,
-    /// Diffs already reviewed and today's count (`~/.tamagent/reviews.json`).
+    /// Diffs already reviewed and today's count (`~/.deskchap/reviews.json`).
     reviews: review::Store,
 }
 
@@ -276,7 +276,7 @@ fn rescan_pets(app: &AppHandle) {
         let mut c = shared.lock();
         if errors != c.pet_errors {
             for e in &errors {
-                eprintln!("tamagent: skipping pet {e}");
+                eprintln!("deskchap: skipping pet {e}");
             }
             c.pet_errors = errors;
         }
@@ -334,7 +334,7 @@ fn save_settings(shared: &Shared) {
         (c.settings_path.clone(), c.settings.clone())
     };
     if let Err(e) = settings::save(&path, &latest) {
-        eprintln!("tamagent: cannot save settings: {e}");
+        eprintln!("deskchap: cannot save settings: {e}");
     }
 }
 
@@ -418,7 +418,7 @@ fn open_session(app: &AppHandle, id: Option<String>) {
         return;
     }
     if let Err(e) = focus::open(&route) {
-        eprintln!("tamagent: cannot open {route:?}: {e}");
+        eprintln!("deskchap: cannot open {route:?}: {e}");
     }
     if let Some(id) = seen {
         core(app).lock().sessions.mark_seen(&id);
@@ -437,7 +437,7 @@ fn toggle_login(app: &AppHandle) {
     let result = if enable { auto.enable() } else { auto.disable() };
     match result {
         Ok(()) => update_settings(app, |s| s.launch_at_login = enable),
-        Err(e) => eprintln!("tamagent: launch at login: {e}"),
+        Err(e) => eprintln!("deskchap: launch at login: {e}"),
     }
 }
 
@@ -859,7 +859,7 @@ fn open_size_window(app: &AppHandle) {
         Ok(w) => {
             let _ = w.set_focus();
         }
-        Err(e) => eprintln!("tamagent: cannot open the size window: {e}"),
+        Err(e) => eprintln!("deskchap: cannot open the size window: {e}"),
     }
 }
 
@@ -906,12 +906,12 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     }
     // And Codex's hooks file for "Watch Codex sessions".
     loaded.watchdog.watch_codex = codex::is_enabled(&home);
-    let mut pet_roots = vec![(home.join(".tamagent/pets"), "tamagent"), (home.join(".codex/pets"), "codex")];
+    let mut pet_roots = vec![(home.join(".deskchap/pets"), "deskchap"), (home.join(".codex/pets"), "codex")];
     if let Ok(res) = app.path().resource_dir() {
         pet_roots.push((res.join("pets"), "bundled"));
     }
     let size = loaded.size;
-    let reviews = review::Store::load(&home.join(".tamagent/reviews.json"));
+    let reviews = review::Store::load(&home.join(".deskchap/reviews.json"));
     app.manage(Shared(Arc::new(Mutex::new(Core {
         home: home.clone(),
         sessions: Default::default(),
@@ -939,7 +939,7 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
 
     let (w, h) = geometry::window_size(size);
     let win = WebviewWindowBuilder::new(app, PET_WINDOW, WebviewUrl::App("index.html".into()))
-        .title("Tamagent")
+        .title("Deskchap")
         .inner_size(w, h)
         .resizable(false)
         .decorations(false)
@@ -974,7 +974,7 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     let model = core(&handle).lock().menu_model();
     let tray_menu = menu::build(&handle, &model, texts::get())?;
     core(&handle).lock().tray_model = model;
-    let mut tray = TrayIconBuilder::with_id(TRAY_ID).menu(&tray_menu).show_menu_on_left_click(true).tooltip("Tamagent");
+    let mut tray = TrayIconBuilder::with_id(TRAY_ID).menu(&tray_menu).show_menu_on_left_click(true).tooltip("Deskchap");
     #[cfg(target_os = "macos")]
     {
         tray = tray
@@ -988,8 +988,8 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     tray.build(app)?;
 
     let port = server::port_from_env();
-    if let Err(e) = server::start(port, Arc::new(HttpBackend(handle.clone())), Some(&home.join(".tamagent"))) {
-        eprintln!("tamagent: cannot listen on 127.0.0.1:{port}: {e}");
+    if let Err(e) = server::start(port, Arc::new(HttpBackend(handle.clone())), Some(&home.join(".deskchap"))) {
+        eprintln!("deskchap: cannot listen on 127.0.0.1:{port}: {e}");
     }
 
     let registry = registry_dir(&home);
@@ -1037,9 +1037,9 @@ pub fn run() {
         ])
         .setup(setup)
         .build(tauri::generate_context!())
-        .expect("error while building Tamagent")
+        .expect("error while building Deskchap")
         .run(|app, event| {
-            // macOS: opening Tamagent again from Spotlight, Finder or Launchpad while it
+            // macOS: opening Deskchap again from Spotlight, Finder or Launchpad while it
             // runs sends a reopen event, not a second launch. It shows the pet too.
             #[cfg(target_os = "macos")]
             if let tauri::RunEvent::Reopen { .. } = event {

@@ -1,7 +1,7 @@
 // Send text to a session, and report its activity: the hooks module of the
-// Tamagent plugin.
+// Deskchap plugin.
 //
-// Once a second it asks the Tamagent app for text queued for this session in
+// Once a second it asks the Deskchap app for text queued for this session in
 // the pet's compose window (GET /outbox) and submits each text as your own
 // prompt. Each poll also tells the app's watchdog when the session last did
 // something, whether a tool call is running, and when work can go on after a
@@ -73,11 +73,11 @@ export const register: Register = on => {
 }
 
 async function startPolling($: EngineInterface): Promise<Timer> {
-  const base = ((await $.env.get('TAMAGENT_URL')) || DEFAULT_URL).replace(/\/+$/, '')
+  const base = ((await $.env.get('DESKCHAP_URL')) || DEFAULT_URL).replace(/\/+$/, '')
   // USERPROFILE is set on Windows only, where the app writes the files there.
   const home = (await $.env.get('USERPROFILE')) || (await $.env.get('HOME'))
-  const tokenFile = `${home}/.tamagent/hook-header`
-  const keyFile = `${home}/.tamagent/outbox-key`
+  const tokenFile = `${home}/.deskchap/hook-header`
+  const keyFile = `${home}/.deskchap/outbox-key`
 
   let header: Record<string, string> | undefined
   let key: string | undefined
@@ -160,7 +160,7 @@ function fullLimitsReset(limits: readonly SessionRateLimit[]): number | undefine
   return latest
 }
 
-// The token file holds one line, "X-Tamagent-Token: <64 hex>".
+// The token file holds one line, "X-Deskchap-Token: <64 hex>".
 function parseHeader(text: string): Record<string, string> {
   const match = /^\s*([\w-]+)\s*:\s*(\S+)/.exec(text)
   if (!match?.[1] || !match[2]) throw new Error('no token header')

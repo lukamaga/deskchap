@@ -1,25 +1,25 @@
 # Architecture
 
-Tamagent has two parts that ship from one repository:
+Deskchap has two parts that ship from one repository:
 
 | Part | Folder | What it does |
 |---|---|---|
 | **Claude Code plugin** | `plugin/` | Installs with `claude plugin install`. Sends Claude Code hook events to the app, starts the app when a session starts, downloads it on first use, and passes the plugin settings (`/config`) to it. |
 | **Desktop app** | `app/` | A small Tauri 2 app for macOS and Windows. Draws the pet in a transparent, always-on-top window, watches Claude Code sessions, and opens the right session on click. |
 
-The repository root is also a Claude Code plugin marketplace (`.claude-plugin/marketplace.json`). The pets that ship with Tamagent live in `pets/` (`tama`, the default, plus `pip`, `puff`, `byte` and `smoky`). They are bundled with the app and also built into the binary. The plugin script tests live in `tests/plugin/`, outside the plugin, so they are not copied into every install.
+The repository root is also a Claude Code plugin marketplace (`.claude-plugin/marketplace.json`). The pets that ship with Deskchap live in `pets/` (`chap`, the default, plus `tama`, `pip`, `puff`, `byte` and `smoky`). They are bundled with the app and also built into the binary. The plugin script tests live in `tests/plugin/`, outside the plugin, so they are not copied into every install.
 
 This document describes the code as it is. When the code and this file disagree, fix one of them.
 
 ```mermaid
 flowchart LR
     CC["Claude Code<br/>terminal, desktop app, VS Code"] -- "hook events (async)" --> EMIT["plugin/scripts/emit.sh"]
-    EMIT -- "POST /hook, a few fields, token" --> APP["Tamagent app<br/>127.0.0.1:47823"]
+    EMIT -- "POST /hook, a few fields, token" --> APP["Deskchap app<br/>127.0.0.1:47823"]
     CC -- "writes" --> REG["~/.claude/sessions/&lt;pid&gt;.json"]
     REG -- "read every second" --> APP
     CC -- "SessionStart hook (async)" --> START["plugin/scripts/start.sh"]
     START -- "download, launch, POST /config" --> APP
-    PETS["~/.tamagent/pets<br/>~/.codex/pets<br/>bundled and built-in pets"] --> APP
+    PETS["~/.deskchap/pets<br/>~/.codex/pets<br/>bundled and built-in pets"] --> APP
     APP -- "click" --> JUMP["claude:// link, vscode:// link<br/>or terminal window"]
 ```
 
@@ -27,32 +27,32 @@ flowchart LR
 
 | Name | Value |
 |---|---|
-| Product name | `Tamagent` (binary `Tamagent`, `Tamagent.exe` on Windows) |
-| Plugin and marketplace name | `tamagent` |
-| App identifier | `com.lukamaga.tamagent` |
+| Product name | `Deskchap` (binary `Deskchap`, `Deskchap.exe` on Windows) |
+| Plugin and marketplace name | `deskchap` |
+| App identifier | `com.lukamaga.deskchap` |
 | Local server | `http://127.0.0.1:47823` (loopback only) |
-| GitHub repository | `lukamaga/tamagent` |
-| Release assets the plugin downloads | `Tamagent-macos-universal.app.tar.gz`, `Tamagent-windows-x64.exe`, `SHA256SUMS` |
-| Release assets for manual install | `Tamagent-macos-universal.dmg`, `Tamagent-windows-x64-setup.exe` |
-| Install path, macOS | `$HOME/Applications/Tamagent.app` (`/Applications/Tamagent.app` is also found) |
-| Install path, Windows | `%LOCALAPPDATA%\Programs\Tamagent\Tamagent.exe` (`%LOCALAPPDATA%\Tamagent\Tamagent.exe`, where the NSIS setup installs, is also found) |
-| Token header file | `~/.tamagent/hook-header` (`%USERPROFILE%\.tamagent\hook-header` on Windows) |
-| Outbox key file | `~/.tamagent/outbox-key` (`%USERPROFILE%\.tamagent\outbox-key` on Windows) |
-| User pets folder | `~/.tamagent/pets/<id>/` |
-| App settings | `settings.json` in the app config folder: `~/Library/Application Support/com.lukamaga.tamagent/` on macOS, `%APPDATA%\com.lukamaga.tamagent\` on Windows |
+| GitHub repository | `lukamaga/deskchap` |
+| Release assets the plugin downloads | `Deskchap-macos-universal.app.tar.gz`, `Deskchap-windows-x64.exe`, `SHA256SUMS` |
+| Release assets for manual install | `Deskchap-macos-universal.dmg`, `Deskchap-windows-x64-setup.exe` |
+| Install path, macOS | `$HOME/Applications/Deskchap.app` (`/Applications/Deskchap.app` is also found) |
+| Install path, Windows | `%LOCALAPPDATA%\Programs\Deskchap\Deskchap.exe` (`%LOCALAPPDATA%\Deskchap\Deskchap.exe`, where the NSIS setup installs, is also found) |
+| Token header file | `~/.deskchap/hook-header` (`%USERPROFILE%\.deskchap\hook-header` on Windows) |
+| Outbox key file | `~/.deskchap/outbox-key` (`%USERPROFILE%\.deskchap\outbox-key` on Windows) |
+| User pets folder | `~/.deskchap/pets/<id>/` |
+| App settings | `settings.json` in the app config folder: `~/Library/Application Support/com.lukamaga.deskchap/` on macOS, `%APPDATA%\com.lukamaga.deskchap\` on Windows |
 
 Environment variables:
 
 | Variable | Read by | Meaning |
 |---|---|---|
-| `TAMAGENT_PORT` | app | Listen on this port instead of 47823. |
+| `DESKCHAP_PORT` | app | Listen on this port instead of 47823. |
 | `CLAUDE_CONFIG_DIR` | app | Claude Code's config folder. The app reads `sessions/` inside it, else `~/.claude/sessions/`. `start.sh` clears it before it launches the app, so a start from a session reads the same folder as a start at login or by hand. |
 | `CLAUDE_CODE_ENTRYPOINT` | `emit.sh`, `register.ts` | Set by Claude Code. When it starts with `sdk` (`claude -p`, the Agent SDK), `emit.sh` posts nothing and `register.ts` does not poll. |
-| `TAMAGENT_URL` | plugin scripts, `register.ts` | Talk to this base URL instead of `http://127.0.0.1:47823`. |
-| `USERPROFILE`, `HOME` | `register.ts` | The folder that holds `.tamagent`: `USERPROFILE` when it is set (Windows), else `HOME`. |
-| `TAMAGENT_APP` | `start.sh` | Full path of the app or exe to launch. When it is set and the file is missing, nothing is launched or downloaded. |
-| `TAMAGENT_NO_DOWNLOAD` | `start.sh` | When set, even to an empty value, never download a release. |
-| `CLAUDE_PLUGIN_DATA` | `start.sh` | Set by Claude Code. Holds the download stamp and the install lock; `~/.tamagent` when it is not set. |
+| `DESKCHAP_URL` | plugin scripts, `register.ts` | Talk to this base URL instead of `http://127.0.0.1:47823`. |
+| `USERPROFILE`, `HOME` | `register.ts` | The folder that holds `.deskchap`: `USERPROFILE` when it is set (Windows), else `HOME`. |
+| `DESKCHAP_APP` | `start.sh` | Full path of the app or exe to launch. When it is set and the file is missing, nothing is launched or downloaded. |
+| `DESKCHAP_NO_DOWNLOAD` | `start.sh` | When set, even to an empty value, never download a release. |
+| `CLAUDE_PLUGIN_DATA` | `start.sh` | Set by Claude Code. Holds the download stamp and the install lock; `~/.deskchap` when it is not set. |
 | `CLAUDE_PLUGIN_OPTION_PET`, `_SIZE`, `_SHOW` | `start.sh` | Set by Claude Code from the plugin's `userConfig`, only for values the user saved. |
 
 ## Local HTTP protocol
@@ -61,15 +61,15 @@ The app listens on `127.0.0.1` only (`server.rs`, built on `tiny_http`).
 
 | Method and path | Token | Body | Answer |
 |---|---|---|---|
-| `GET /health` | not needed | none | `200 {"name":"tamagent","version":"0.4.1"}` |
+| `GET /health` | not needed | none | `200 {"name":"deskchap","version":"1.0.0"}` |
 | `POST /hook` | needed | `{"hook_event_name": "StopFailure", "session_id": "...", "cwd": "...", "notification_type": "...", "error": "..."}`: the fields `emit.sh` copies from the hook input, each only when present, `error` only for `StopFailure`. Codex events carry `agent` and `status` too, see [Watchdog](#watchdog) | `204`, empty body; `400` when the body is not JSON |
-| `POST /config` | needed | `{"pet": "tama", "size": 120, "show": "with-claude"}` | `204`; `400` when the body is not JSON |
+| `POST /config` | needed | `{"pet": "chap", "size": 120, "show": "with-claude"}` | `204`; `400` when the body is not JSON |
 | `GET /state` | needed | none | `200` JSON for debugging and tests: `pet` (state, bubble, token), `petId`, `sessions` (each with its `review`, see [Second opinion](#second-opinion), and `snapshot`, true while a snapshot waits for the end of the task), `claudeRunning`, `visible`, `hiddenForNow`, `hitRects`, `settings`, `reviewsToday` |
 | `GET /outbox?session=<id>` | needed | none | `200 {"key":"...","messages":[...]}`: the outbox key and the compose messages queued for that session, removed as they are returned (see [Compose and voice](#compose-and-voice)); `400` when `session` is missing or not a valid session id; `503` when the app has no token or no outbox key. Optional `limit_reset`, `activity` and `tool` carry the mod's report (see [Watchdog](#watchdog)); a bad value counts as missing |
 
-**Token.** After the bind succeeds, the app makes a new random token (64 hex digits) and writes the line `X-Tamagent-Token: <token>` to `~/.tamagent/hook-header`, through a temporary file and a rename, with mode 0600 on macOS. On Windows the file is in the user profile folder. `/hook`, `/config`, `/state` and `/outbox` need that header. The plugin scripts send the file with `curl -H @<file>`, so the token never appears on a command line. If the file cannot be written, the app prints `tamagent: cannot write ...` on stderr and does not check the token.
+**Token.** After the bind succeeds, the app makes a new random token (64 hex digits) and writes the line `X-Deskchap-Token: <token>` to `~/.deskchap/hook-header`, through a temporary file and a rename, with mode 0600 on macOS. On Windows the file is in the user profile folder. `/hook`, `/config`, `/state` and `/outbox` need that header. The plugin scripts send the file with `curl -H @<file>`, so the token never appears on a command line. If the file cannot be written, the app prints `deskchap: cannot write ...` on stderr and does not check the token.
 
-**Outbox key.** Just before the token, the app writes a second random value (64 hex digits and a newline) to `~/.tamagent/outbox-key`, the same way. Only `/outbox` replies carry it, and the mod never sends it: it submits text only from a reply whose `key` equals the file's. Without a token or without the key file, `/outbox` answers `503` and records no poll, so sends fall back to the clipboard.
+**Outbox key.** Just before the token, the app writes a second random value (64 hex digits and a newline) to `~/.deskchap/outbox-key`, the same way. Only `/outbox` replies carry it, and the mod never sends it: it submits text only from a reply whose `key` equals the file's. Without a token or without the key file, `/outbox` answers `503` and records no poll, so sends fall back to the clipboard.
 
 Refusals, checked in this order:
 
@@ -77,7 +77,7 @@ Refusals, checked in this order:
 |---|---|
 | Has an `Origin` header (any web page) | `403` |
 | `Host` is not `127.0.0.1`, `localhost` or `[::1]`, with any port (DNS rebinding) | `403` |
-| `/hook`, `/config`, `/state` or `/outbox` without the right `X-Tamagent-Token` | `401` |
+| `/hook`, `/config`, `/state` or `/outbox` without the right `X-Deskchap-Token` | `401` |
 | Body larger than 64 KiB | `413` |
 | Known path, wrong method | `405` |
 | Unknown path | `404` |
@@ -188,14 +188,14 @@ A pet is a folder with `pet.json` and a sprite sheet, in the Codex pet format. [
 
 Pets are searched in this order, and the first folder with a given `id` wins. Inside a folder, pets are sorted by folder name.
 
-1. `~/.tamagent/pets/<id>/`
+1. `~/.deskchap/pets/<id>/`
 2. `~/.codex/pets/<id>/` (pets made with Create pet in Codex)
-3. pets bundled with the app: the repository's `pets/` folder, copied to `pets/` in the app resources (`tauri.conf.json`, `bundle.resources`). Today that is `tama`, the default pet.
-4. The five shipped pets built into the binary (`pets.rs`, `include_bytes!` of `pets/tama`, `pets/pip`, `pets/puff`, `pets/byte` and `pets/smoky`). Each is added only when no folder has a pet with its id, for example for the bare Windows exe that the plugin downloads, which has no `pets` folder beside it.
+3. pets bundled with the app: the repository's `pets/` folder, copied to `pets/` in the app resources (`tauri.conf.json`, `bundle.resources`). Today those are the six shipped pets.
+4. The six shipped pets built into the binary (`pets.rs`, `include_bytes!` of `pets/chap`, `pets/tama`, `pets/pip`, `pets/puff`, `pets/byte` and `pets/smoky`). Each is added only when no folder has a pet with its id, for example for the bare Windows exe that the plugin downloads, which has no `pets` folder beside it.
 
-The folders are scanned again every 15 seconds. A pet that fails to load is skipped, and the reason is printed once on stderr (`tamagent: skipping pet ...`).
+The folders are scanned again every 15 seconds. A pet that fails to load is skipped, and the reason is printed once on stderr (`deskchap: skipping pet ...`).
 
-The selected pet is the configured one, else the first pet in `~/.tamagent/pets`, else the first in `~/.codex/pets`, else `tama`, else the first pet found. Because of the built-in Tama there is always a pet; only if it failed to load would the window stay hidden.
+The selected pet is the configured one, else the first pet in `~/.deskchap/pets`, else the first in `~/.codex/pets`, else `chap`, else the first pet found. Because of the built-in Chap there is always a pet; only if it failed to load would the window stay hidden.
 
 **Look directions.** With a version 2 pet, the app uses the cursor position from the cursor poll (see Window). Only while the pet state is `idle`, it sends the position to the webview, at most every 100 ms and only when it moved. So the pet does not look around while a Done or Failed bubble shows, also after the 3 loops. The webview then picks a look cell. Inside a dead zone with a radius of 0.6 x the pet width around the pet centre it shows `idle`. Outside, it shows look cell `round(angle / 22.5) mod 16`, where `angle = atan2(dx, -dy)` in degrees from up, clockwise; cells 0 to 7 are row 9 and 8 to 15 are row 10. After 1.2 s without cursor movement it goes back to `idle`.
 
@@ -270,7 +270,7 @@ The panel is one dark pill in the style of the hover pill, with no header:
 
 An error shows as one small line under the field. The window closes after a send, on Escape, and when it loses focus while the text field is empty.
 
-**Keyboard back (macOS).** When the window opens, and again whenever it gets the keyboard (a window left open with text while the user worked elsewhere), the app remembers the frontmost app; when Tamagent is already frontmost, it takes the app that owns the menu bar, which an accessory app does not take. When the window closes and Tamagent is still the active app, that app is activated again, so the keyboard goes back where it was. A click into another app closes the window too, and then that app keeps the keyboard. After a send that opens another app (the clipboard fallback or a new session) nothing is activated. Windows gives the keyboard back by itself.
+**Keyboard back (macOS).** When the window opens, and again whenever it gets the keyboard (a window left open with text while the user worked elsewhere), the app remembers the frontmost app; when Deskchap is already frontmost, it takes the app that owns the menu bar, which an accessory app does not take. When the window closes and Deskchap is still the active app, that app is activated again, so the keyboard goes back where it was. A click into another app closes the window too, and then that app keeps the keyboard. After a send that opens another app (the clipboard fallback or a new session) nothing is activated. Windows gives the keyboard back by itself.
 
 **Delivery.** The text goes to the target session as a normal prompt, typed by you:
 
@@ -304,7 +304,7 @@ The reset time comes from the mod: with every `/outbox` poll it sends `limit_res
 
 **Auto-continue after server errors** (off by default). After a `StopFailure` with `overloaded` or `server_error`, the app waits 30 seconds; if the session is still idle and its mod is alive, it queues "Continue where you stopped." through the outbox. At most 2 in a row per session; the count resets when you send a prompt yourself. A `UserPromptSubmit` that arrives within 60 seconds of an automatic prompt counts as the automatic one. Opening the session from the pet, or the Server error click, cancels the planned prompt. Queuing the automatic prompt clears the failed mark, like the click does, so a click before the prompt arrives does not send a second one. Claude Code already retries each request up to 10 times before `StopFailure`, so this only helps with longer outages.
 
-**Fallback model.** Not part of Tamagent: Claude Code switches models by itself when a model is overloaded or unavailable with the `fallbackModel` setting. The README shows how to turn it on. Tamagent never switches models after a refusal.
+**Fallback model.** Not part of Deskchap: Claude Code switches models by itself when a model is overloaded or unavailable with the `fallbackModel` setting. The README shows how to turn it on. Deskchap never switches models after a refusal.
 
 **Stuck alert** (Off, 3, 5 or 10 minutes; default 5). The session files do not change while a session works, so the mod reports activity: it keeps the time of the last `turn.start`, `turn.step`, `tool.call` or `session.append` event and whether a tool call is running, and sends `activity=<epoch ms>&tool=<0|1>` with every poll. A session counts as stuck when it is `busy`, its mod is alive, no tool call is running, and it has been quiet for longer than the limit: since the last activity, or since the session became `busy` when that is later, so an idle pause before a turn does not count. It then shows `Stuck? · <label>` with the `waiting` animation; a click opens it. Without the mod (older Claude Code) there is no stuck alert.
 
@@ -312,11 +312,11 @@ The reset time comes from the mod: with every `/outbox` poll it sends `limit_res
 
 **Watch Codex sessions** (off by default). Turning it on asks first, because it changes Codex's own configuration:
 
-1. The app writes `~/.tamagent/codex-hook.sh`, on Windows `~/.tamagent/codex-hook.ps1`. It reads the hook input on stdin and posts only `hook_event_name`, `session_id`, `cwd`, `status` and `"agent":"codex"` to `/hook` with the token, always exits 0, and never forwards prompts, tool input or messages. The PowerShell script does the same as the `sh` one: it reads stdin as UTF-8 bytes, copies the same fields as written, and posts with `HttpWebRequest` (no proxy, 2 second timeout) and the token from `hook-header` next to it.
-2. It adds one hook group per event to `~/.codex/hooks.json` (created when missing; `CODEX_HOME` is not read, because an app started from Finder or at login does not get the shell's variables), after any groups already there, so their trust keys stay the same: `SessionStart`, `UserPromptSubmit`, `PreToolUse`, `PermissionRequest`, `PostToolUse`, `PostModelRequest`, `Stop`, `Interrupt` and `SessionEnd`, each `{"type":"command","command":"<home>/.tamagent/codex-hook.sh","async":true,"timeout":5}` (`timeout` 1 for `Interrupt` and `SessionEnd`). On Windows Codex runs a command with `cmd.exe /C`, or with PowerShell when that is set as its shell, so the command is `<SystemRoot>\System32\WindowsPowerShell\v1.0\powershell.exe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "<home>\.tamagent\codex-hook.ps1"`, which both read the same way (`powershell.exe` from PATH when the system folder would need quotes). A home folder with `%`, `$` or a backquote in its path is refused, because one of the two shells would change it. Before each change, the file as it is, when there is one, is copied to `hooks.json.tamagent-backup`, replacing an older copy. Its groups are recognised by the command path.
-3. Codex runs new hooks only after you trust them: the app says so, in the CLI with `/hooks`, in the app under Settings > Hooks. Tamagent never writes `trusted_hash` and never edits `config.toml`.
+1. The app writes `~/.deskchap/codex-hook.sh`, on Windows `~/.deskchap/codex-hook.ps1`. It reads the hook input on stdin and posts only `hook_event_name`, `session_id`, `cwd`, `status` and `"agent":"codex"` to `/hook` with the token, always exits 0, and never forwards prompts, tool input or messages. The PowerShell script does the same as the `sh` one: it reads stdin as UTF-8 bytes, copies the same fields as written, and posts with `HttpWebRequest` (no proxy, 2 second timeout) and the token from `hook-header` next to it.
+2. It adds one hook group per event to `~/.codex/hooks.json` (created when missing; `CODEX_HOME` is not read, because an app started from Finder or at login does not get the shell's variables), after any groups already there, so their trust keys stay the same: `SessionStart`, `UserPromptSubmit`, `PreToolUse`, `PermissionRequest`, `PostToolUse`, `PostModelRequest`, `Stop`, `Interrupt` and `SessionEnd`, each `{"type":"command","command":"<home>/.deskchap/codex-hook.sh","async":true,"timeout":5}` (`timeout` 1 for `Interrupt` and `SessionEnd`). On Windows Codex runs a command with `cmd.exe /C`, or with PowerShell when that is set as its shell, so the command is `<SystemRoot>\System32\WindowsPowerShell\v1.0\powershell.exe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "<home>\.deskchap\codex-hook.ps1"`, which both read the same way (`powershell.exe` from PATH when the system folder would need quotes). A home folder with `%`, `$` or a backquote in its path is refused, because one of the two shells would change it. Before each change, the file as it is, when there is one, is copied to `hooks.json.deskchap-backup`, replacing an older copy. Its groups are recognised by the command path.
+3. Codex runs new hooks only after you trust them: the app says so, in the CLI with `/hooks`, in the app under Settings > Hooks. Deskchap never writes `trusted_hash` and never edits `config.toml`.
 
-The question and any error are native dialogs (`dialog.rs`, with `rfd`), shown off the main thread. After a change that needs trust, a second dialog names the hooks file, the backup made by this change and how to trust the hooks. The hooks file is the truth for this setting: on start the app sets it to whether Tamagent's groups are in it.
+The question and any error are native dialogs (`dialog.rs`, with `rfd`), shown off the main thread. After a change that needs trust, a second dialog names the hooks file, the backup made by this change and how to trust the hooks. The hooks file is the truth for this setting: on start the app sets it to whether Deskchap's groups are in it.
 
 Turning it off removes exactly those groups and forgets the Codex sessions. Codex events are taken whenever they arrive. Codex sessions show next to Claude sessions with ` (Codex)` after the folder name. `UserPromptSubmit`, `PreToolUse`, `PostToolUse` and `PostModelRequest` mean working, `PermissionRequest` waiting, `Stop` done, `PostModelRequest` with `status` `failed` failed, `Interrupt` idle, `SessionEnd` gone. A click opens `codex://threads/<session_id>`.
 
@@ -337,7 +337,7 @@ The first time each direction is turned on, a dialog (`dialog.rs`) explains that
 1. When you send a prompt (`UserPromptSubmit`) in a session whose folder is a git work tree, the app records a snapshot: a tree object built with a temporary index (`GIT_INDEX_FILE=<temp> git add -A`, then `git write-tree`). The temporary index starts as a copy of the real one, so unchanged files are not hashed again. Your index, working tree, stash and history are not touched; untracked files that `.gitignore` does not exclude are included, except files over 1 MiB and git repositories inside the folder that are not submodules (`git add` fails on one without a commit). A submodule is only its commit id. git only adds objects to the object store. A folder with more than 5000 untracked files is not reviewed. Git runs only when a `.git` is found in the folder or above it, so a Mac without the developer tools never asks to install them.
 2. When that task finishes (`Stop`, not a failure), the app builds a second tree the same way and takes `git diff <before> <after>` (renames off, no external diff or text conversion, submodules ignored with `--ignore-submodules=all`, so their changes are never sent).
 3. It skips the review when the diff is empty, touches only non-code files (Markdown, text, images, binary files, lock files such as `package-lock.json`, `Cargo.lock`, `yarn.lock`, `pnpm-lock.yaml`, `poetry.lock`), or changes fewer than 3 lines. Only the code files go to the reviewer. Over 3000 changed lines or 512 KiB it keeps the largest code files that fit in both (or the first 3000 changed lines of the largest when even it does not) and says the review is partial. A file with very long lines (minified or generated code) that does not fit is left out; when nothing else fits, only its first lines that fit are sent, and a change whose first line alone is over 512 KiB is not reviewed.
-4. A diff already reviewed in that folder (same SHA-256 of the folder and the diff) is not reviewed again. The last 500 hashes and today's count are kept in memory and in `~/.tamagent/reviews.json`.
+4. A diff already reviewed in that folder (same SHA-256 of the folder and the diff) is not reviewed again. The last 500 hashes and today's count are kept in memory and in `~/.deskchap/reviews.json`.
 
 Git runs on one worker thread, so a task's second snapshot always follows its first; each git command has a 60 second limit. When a new task starts before the snapshot after the last one is done, the last one is not reviewed.
 
@@ -363,7 +363,7 @@ claude -p --permission-mode plan --tools Read,Grep,Glob --allowedTools Read,Grep
 
 `--tools` leaves only those three tools, so no setting of yours can allow an edit or a command, `--strict-mcp-config` starts no MCP servers, and the run is not saved as a session. The findings come from `structured_output`, else from `result`.
 
-A review run gets `TAMAGENT_URL` set to an address where nothing listens, so its own hook events never reach the pet, `TAMAGENT_NO_DOWNLOAD` set and, on macOS and Linux, `TAMAGENT_APP` set to `/usr/bin/true`, so the plugin's `start.sh` in a Claude review neither downloads the app nor reopens the running one (a reopen shows a hidden pet), and `CLAUDECODE` and `CLAUDE_CODE_ENTRYPOINT` removed, so Claude Code does not take it for a nested session. The folder of the found CLI goes first on its PATH, for CLIs installed with npm. The result is read leniently: a missing field is empty, an unknown severity is `minor`, a finding without any text is dropped, every finding is kept, sorted by severity (`critical`, `important`, `minor`, in the reviewer's order within each). After a program exits, its output may stay open for 3 seconds (a child it left running); then, on Unix, what is left of its process group is stopped.
+A review run gets `DESKCHAP_URL` set to an address where nothing listens, so its own hook events never reach the pet, `DESKCHAP_NO_DOWNLOAD` set and, on macOS and Linux, `DESKCHAP_APP` set to `/usr/bin/true`, so the plugin's `start.sh` in a Claude review neither downloads the app nor reopens the running one (a reopen shows a hidden pet), and `CLAUDECODE` and `CLAUDE_CODE_ENTRYPOINT` removed, so Claude Code does not take it for a nested session. The folder of the found CLI goes first on its PATH, for CLIs installed with npm. The result is read leniently: a missing field is empty, an unknown severity is `minor`, a finding without any text is dropped, every finding is kept, sorted by severity (`critical`, `important`, `minor`, in the reviewer's order within each). After a program exits, its output may stay open for 3 seconds (a child it left running); then, on Unix, what is left of its process group is stopped.
 
 **What you see.** While a review runs, the pet plays `review` (state `reviewing`) with the bubble `Codex is reviewing · <label>` (or `Claude is reviewing`). Then `Codex: 3 issues · <label>`, `Codex: 1 issue · <label>`, `Codex: looks good · <label>` or `Codex: review failed · <label>`. A click opens the **review window**, in the same dark style as the compose panel: findings sorted by severity with file and line, and the buttons **Send to Claude** (all findings), **Send important** (critical and important only) and **Dismiss**. Findings go to the author as one prompt through the outbox (the clipboard fallback of the compose window when its mod is not polling); for a Codex author the button reads **Send to Codex**, the text is copied to the clipboard and the Codex thread opens. The prompt starts `Codex reviewed your last change and found these issues. Check each one and fix the real ones:` and lists the findings as `1. [critical] src/a.rs:42 <title>` with `Why:` and `Fix:` lines. It always lists every chosen finding: when it would be longer than 19000 characters, the `Why:` and `Fix:` texts are cut to 400, then 120 characters, and at last left out. In Ask mode the bubble first reads `Review with Codex? · <label>` and a click starts the review; opening that session another way declines it, and so does a click after that direction was turned Off (the click then opens the session). The click also clears the session's `done` mark. Findings stay until Send or Dismiss, until your next prompt in that session, or for 30 minutes, like a `done` mark.
 
@@ -388,7 +388,7 @@ Right-click on the pet and the tray (menu bar) icon show the same native menu (`
 | Second opinion | Submenu: **Codex reviews Claude** and **Claude reviews Codex**, each Off, Ask, Auto; **Review effort** (Low, Medium, High, Max); a disabled **Reviews today: N**. See [Second opinion](#second-opinion) |
 | Launch at login | Checkbox |
 | Hide for now | Hides the pet; while hidden the item reads "Show pet". A second launch of the app, or on macOS a reopen (opening it again from Spotlight, Finder or Launchpad), also shows it again |
-| Quit Tamagent | Quits |
+| Quit Deskchap | Quits |
 
 Status words in the Sessions submenu: Needs you, Stuck?, the failure reason (Failed, Server error, Limit, Log in again, Billing), Done, Working, Idle. Empty submenus show a disabled "No sessions" or "No pets found".
 
@@ -402,7 +402,7 @@ The plugin settings arrive with `POST /config` on every session start. The app a
 
 ## Plugin
 
-- `.claude-plugin/plugin.json`: name `tamagent`, display name `Tamagent`, MIT, `network.hosts` (`127.0.0.1`, `github.com`, `*.githubusercontent.com`), and `userConfig`:
+- `.claude-plugin/plugin.json`: name `deskchap`, display name `Deskchap`, MIT, `network.hosts` (`127.0.0.1`, `github.com`, `*.githubusercontent.com`), and `userConfig`:
   - `pet`: string, default empty (automatic);
   - `size`: number, 48 to 320, default 120;
   - `show`: string with `options` `with-claude` and `always`, default `with-claude`. `options` needs Claude Code 2.1.271 or later.
@@ -419,13 +419,13 @@ The plugin settings arrive with `POST /config` on every session start. The app a
 - `scripts/emit.sh`:
   - exits at once when `CLAUDE_CODE_ENTRYPOINT` starts with `sdk` (`claude -p`, the Agent SDK) or when `curl` is missing;
   - copies `hook_event_name`, `session_id`, `cwd`, `notification_type` and, for `StopFailure` only, `error` when it is 1 to 40 lowercase letters or `_`, from stdin into a new JSON object with a POSIX `awk` step, values as they are, and drops the rest;
-  - posts it to `/hook` with `curl -q -s --noproxy '*' --max-time 2`, plus `-H @<header file>` when the token file exists. On Windows the file is `%USERPROFILE%\.tamagent\hook-header`, passed through `cygpath -m`;
+  - posts it to `/hook` with `curl -q -s --noproxy '*' --max-time 2`, plus `-H @<header file>` when the token file exists. On Windows the file is `%USERPROFILE%\.deskchap\hook-header`, passed through `cygpath -m`;
   - prints nothing and always exits 0.
   - A `claude -p` started inside a session inherits that session's entrypoint, so its events still reach the pet.
 - `scripts/start.sh` never reads stdin, so `emit.sh` still gets the hook input after it. It prints nothing and always exits 0.
-  1. If `/health` answers with `"name":"tamagent"`, post the config and exit.
-  2. Otherwise launch the installed app. macOS looks in `~/Applications`, then `/Applications`. Windows looks for `%LOCALAPPDATA%\Tamagent\Tamagent.exe` (NSIS setup), then `%LOCALAPPDATA%\Programs\Tamagent\Tamagent.exe`. `CLAUDE_CONFIG_DIR` is cleared first. macOS starts it with `open -g`, Windows with `MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*' cmd /c start "" "<windows path>"`.
-  3. If no app is installed, download the release asset for this system from `https://github.com/lukamaga/tamagent/releases/latest/download/` (HTTPS only), check it against `SHA256SUMS`, install it in the install path, and launch it.
+  1. If `/health` answers with `"name":"deskchap"`, post the config and exit.
+  2. Otherwise launch the installed app. macOS looks in `~/Applications`, then `/Applications`. Windows looks for `%LOCALAPPDATA%\Deskchap\Deskchap.exe` (NSIS setup), then `%LOCALAPPDATA%\Programs\Deskchap\Deskchap.exe`. `CLAUDE_CONFIG_DIR` is cleared first. macOS starts it with `open -g`, Windows with `MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*' cmd /c start "" "<windows path>"`.
+  3. If no app is installed, download the release asset for this system from `https://github.com/lukamaga/deskchap/releases/latest/download/` (HTTPS only), check it against `SHA256SUMS`, install it in the install path, and launch it.
      - One install at a time: the script takes the lock folder `install.lock` in the data folder with `mkdir`, which is atomic, and removes it on exit. A lock older than 60 minutes counts as stale. Without the lock it does nothing.
      - At most one download attempt per hour, counted with the stamp file `last-download-attempt`.
   4. Wait up to 5 seconds for `/health`, then post the config.

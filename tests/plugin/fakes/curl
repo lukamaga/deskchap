@@ -9,7 +9,7 @@ unexpected=""
 for a in "$@"; do
   [ "$prev" = "-o" ] && out=$a
   case $a in
-    https://github.com/lukamaga/tamagent/releases/latest/download/*) url=$a ;;
+    https://github.com/lukamaga/deskchap/releases/latest/download/*) url=$a ;;
     http://127.0.0.1:* | http://127.0.0.1/*) ;;
     http://* | https://*) unexpected=$a ;;
   esac

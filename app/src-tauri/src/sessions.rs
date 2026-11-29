@@ -742,7 +742,7 @@ mod tests {
 
     #[test]
     fn registry_reader_skips_key_files() {
-        let dir = std::env::temp_dir().join(format!("tamagent-reg-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("deskchap-reg-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("1.json"), r#"{"pid":1,"sessionId":"a","kind":"interactive"}"#).unwrap();
         std::fs::write(dir.join("1.abc.key"), r#"{"pid":1,"sessionId":"secret"}"#).unwrap();
@@ -756,7 +756,7 @@ mod tests {
 
     #[test]
     fn registry_reader_parses_only_changed_files() {
-        let dir = std::env::temp_dir().join(format!("tamagent-reg-cache-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("deskchap-reg-cache-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let file = dir.join("1.json");
         let old = SystemTime::now() - Duration::from_secs(3600);

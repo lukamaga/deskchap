@@ -1,4 +1,4 @@
-// Tamagent pet window: sprite renderer, bubble, hover pill, click, drag and look directions.
+// Deskchap pet window: sprite renderer, bubble, hover pill, click, drag and look directions.
 // The Rust side owns the state; this file only draws it.
 "use strict";
 

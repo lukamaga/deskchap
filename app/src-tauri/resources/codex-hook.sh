@@ -1,17 +1,17 @@
 #!/bin/sh
-# Tamagent hook for Codex: send a Codex hook event to the Tamagent app.
+# Deskchap hook for Codex: send a Codex hook event to the Deskchap app.
 #
-# The app writes this file to ~/.tamagent/codex-hook.sh when "Watch Codex
+# The app writes this file to ~/.deskchap/codex-hook.sh when "Watch Codex
 # sessions" is turned on, and Codex runs it for its hook events. Codex gives
 # the hook its event JSON on stdin. Only hook_event_name, session_id, cwd and
 # the status of PostModelRequest are posted, with "agent":"codex". Prompts,
 # tool input and messages stay here. The app's token header from
-# ~/.tamagent/hook-header goes along.
+# ~/.deskchap/hook-header goes along.
 #
 # Prints nothing and always exits 0. If curl is missing or the app is not
 # running, the event is dropped.
 
-base="${TAMAGENT_URL:-http://127.0.0.1:47823}"
+base="${DESKCHAP_URL:-http://127.0.0.1:47823}"
 base="${base%/}"
 
 command -v curl >/dev/null 2>&1 || exit 0
@@ -43,7 +43,7 @@ fields() {
 }
 
 # curl reads the header from the file, so the token never shows in ps.
-hdr="$HOME/.tamagent/hook-header"
+hdr="$HOME/.deskchap/hook-header"
 if [ -f "$hdr" ]; then
   set -- -H "@$hdr"
 else
