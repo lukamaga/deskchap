@@ -6,9 +6,10 @@
 
 Chap sits on a desktop next to a terminal with two Claude Code sessions,
 "my-app" and "api". The pet goes through the states the app shows: it waves
-when a session starts, jumps and works while Claude works, asks for you at a
-permission prompt, reviews a finished turn, follows the cursor with its eyes,
-opens the session on click and shows a failed turn.
+when a session starts, jumps and works while Claude works (it types, glances at
+its work and stops to think), asks for you at a permission prompt, reviews a
+finished turn, follows the cursor with its eyes, opens the session on click and
+shows a failed turn.
 
 The sprites come from the real atlas, pets/chap/spritesheet.webp, and every
 frame lasts as long as in docs/architecture.md. The colours are the Graphite
@@ -62,6 +63,10 @@ DURATIONS = {
     "running": each(6, 120, 220),
     "review": each(6, 150, 280),
 }
+# A pet that draws cells 6 and 7 of the running row types for TYPING_LOOPS loops,
+# then shows those cells for these durations (main.js, RUNNING_PAUSE).
+TYPING_LOOPS = 4
+RUNNING_PAUSE = [(6, 1200), (7, 1600)]
 
 # The app's window, placed on the demo desktop (logical pixels = GIF pixels).
 PET_SIZE = 120  # the default `size` setting
@@ -201,6 +206,7 @@ SCREENS = {
     "start": [CLAUDE],
     "ready": [CLAUDE, STARTED],
     "prompt": [CLAUDE, STARTED, FIX],
+    "reading": [CLAUDE, STARTED, FIX, [("  reading tests/login.test.ts", DIM)]],
     "working": [CLAUDE, STARTED, FIX, [("  reading tests/login.test.ts", DIM)], [("  editing src/auth/session.ts", DIM)]],
     "ask": [
         CLAUDE,
@@ -301,6 +307,12 @@ class Pet:
                     minx, miny = min(minx, bb[0]), min(miny, bb[1])
                     maxx, maxy = max(maxx, bb[2]), max(maxy, bb[3])
         self.bbox = (minx, miny, maxx - minx, maxy - miny)
+        # Like main.js: the running row pauses when cells 6 and 7 are drawn.
+        running = ROW["running"]
+        self.running_pause = all(
+            a.crop((c * CELL_W, running * CELL_H, (c + 1) * CELL_W, (running + 1) * CELL_H)).getbbox()
+            for c, _ in RUNNING_PAUSE
+        )
 
     def cell(self, row: int, col: int) -> Image.Image:
         key = (row, col)
@@ -378,7 +390,8 @@ def ease(t: float) -> float:
 class Film:
     """Collects frames. Each frame is described by its parts and rendered later."""
 
-    def __init__(self):
+    def __init__(self, pet: Pet):
+        self.pet = pet
         self.frames: list[dict] = []
         self.tab = "my-app"
         self.screen = "start"
@@ -401,9 +414,18 @@ class Film:
             )
         )
 
-    def play(self, name: str, loops: int = 1) -> None:
+    def cells(self, name: str) -> list[tuple[int, int]]:
+        """One loop of a row as main.js plays it: (column, ms) for each cell."""
+        loop = list(enumerate(DURATIONS[name]))
+        if name == "running" and self.pet.running_pause:
+            return loop * TYPING_LOOPS + RUNNING_PAUSE
+        return loop
+
+    def play(self, name: str, loops: int = 1, part: slice = slice(None)) -> None:
+        """Plays a row `loops` times; `part` picks some of its cells, for a state
+        that changes in the middle of a loop or a screen that changes."""
         for _ in range(loops):
-            for col, ms in enumerate(DURATIONS[name]):
+            for col, ms in self.cells(name)[part]:
                 self.add(name, col, ms)
         self.idle_t = 0
 
@@ -463,8 +485,8 @@ class Film:
             self.idle_t = 0
 
 
-def storyboard() -> Film:
-    f = Film()
+def storyboard(pet: Pet) -> Film:
+    f = Film(pet)
     # my-app: a session starts.
     f.idle(800)
     f.screen = "ready"
@@ -473,8 +495,11 @@ def storyboard() -> Film:
     # The user sends a prompt; Claude works.
     f.screen = "prompt"
     f.play("jumping")  # UserPromptSubmit
+    # Chap types for a while, glances at its work and stops to think.
+    f.screen = "reading"
+    f.play("running", part=slice(0, 12))
     f.screen = "working"
-    f.play("running", 2)
+    f.play("running", part=slice(12, None))
     # Claude asks for permission.
     f.screen = "ask"
     f.bubble = "Needs you · my-app"
@@ -482,7 +507,7 @@ def storyboard() -> Film:
     # The user says yes; Claude works again.
     f.screen = "tests"
     f.bubble = None
-    f.play("running")
+    f.play("running", part=slice(0, 6))
     # The turn ends.
     f.screen = "done"
     f.bubble = "Done · my-app"
@@ -508,7 +533,7 @@ def storyboard() -> Film:
     f.screen = "api-prompt"
     f.play("jumping")  # UserPromptSubmit
     f.screen = "api-work"
-    f.play("running", 2)
+    f.play("running", part=slice(0, 12))
     f.screen = "api-fail"
     f.bubble = "Failed · api"
     f.play("failed", 3)  # StopFailure: 3 loops, then idle with the bubble
@@ -586,7 +611,7 @@ def main() -> int:
 
     root = Path(args.root)
     pet = Pet(root / "pets/chap/spritesheet.webp")
-    film = storyboard()
+    film = storyboard(pet)
     frames = render(film, pet)
     durations = [fr["ms"] for fr in film.frames]
     out = Path(args.out) if args.out else root / "docs/media/demo.gif"

@@ -63,7 +63,7 @@ Deskchap accepts a pet only when `spriteVersionNumber` and the sheet size agree.
 
 ### Rows
 
-Each row is one animation. Frames start at the left; cells after the last frame stay empty.
+Each row is one animation. Frames start at the left; cells after the last frame stay empty (except for the optional [pause while working](#a-pause-while-working-optional)).
 
 | Row | Name | Frames | Frame durations (ms) | When Deskchap plays it |
 |---|---|---|---|---|
@@ -74,12 +74,23 @@ Each row is one animation. Frames start at the left; cells after the last frame 
 | 4 | `jumping` | 5 | 140 each, last 280 | once, when you send a prompt |
 | 5 | `failed` | 8 | 140 each, last 240 | 3 loops when a turn fails; 1 loop when a tool call fails |
 | 6 | `waiting` | 6 | 150 each, last 260 | loops while a session waits for you |
-| 7 | `running` | 6 | 120 each, last 220 | loops while a session works |
+| 7 | `running` | 6 | 120 each, last 220 | loops while a session works, with an optional pause |
 | 8 | `review` | 6 | 150 each, last 280 | 3 loops when a turn is done |
 | 9 | look 0 to 7 | 8 | | version 2 only, see below |
 | 10 | look 8 to 15 | 8 | | version 2 only, see below |
 
 The durations are fixed by the format; `pet.json` cannot change them. Design each row so its last frame leads back into its first.
+
+### A pause while working (optional)
+
+Deskchap can show a calmer `running` row. Draw two more frames in cells 6 and 7 of row 7, the cells that are empty in the format:
+
+| Cell | Shown for | Idea |
+|---|---|---|
+| 6 | 1200 ms | a glance at the work, for example eyes up at a screen |
+| 7 | 1600 ms | a pause to think, for example a hand on the chin |
+
+When both cells have opaque pixels, Deskchap plays frames 0 to 5 four times, then cell 6, then cell 7, and starts over. Frame 5 should lead into cell 6 and cell 7 back into frame 0, so keep the moves between them small. Without both cells the row loops as before. This is Deskchap's own extension, not part of the Codex format: Codex plays only the usual 6 frames, and its own checks may expect these cells to be empty, so leave them out of a pet you also want to use in Codex. Chap uses it ([`tools/make_chap.py`](../tools/make_chap.py)).
 
 ### Look directions (version 2)
 

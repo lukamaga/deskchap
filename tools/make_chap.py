@@ -11,7 +11,8 @@ grille under the visor. Its two antenna ears show how it feels: the left one
 is a tall orange mast, the right one a black blade tilted outwards. They stand
 up when it is happy, the black one bends when it needs you, and both hang
 beside the head when something failed. A heart glows on its chest. At work it
-types on a small keyboard, and a little terminal window floats beside its head.
+types on a small keyboard, a little terminal window floating beside its head,
+and now and then glances up at the terminal and stops to think.
 
 This script holds Chap's pixel art as code. Like the pictures it makes, it is
 under CC BY-NC-ND 4.0 (see pets/<id>/LICENSE.md), not under the MIT License of
@@ -29,6 +30,7 @@ Outputs, relative to the repository root, where <id> is PET_ID below:
     docs/media/<id>-sheet.png     labelled contact sheet of every row, at half size
     docs/media/<id>-preview.gif   several states in sequence, at the contract timings
     docs/media/<id>-<row>.gif     one looping preview per row, and <id>-look.gif
+                                  (<id>-running.gif plays the typing loops, the glance and the pause)
     docs/media/<id>-hero.png      idle frame 0 at 4x on a soft background
 
 Every frame is drawn on a 48 x 52 grid and scaled by 4 with nearest neighbour.
@@ -69,6 +71,12 @@ ROWS = [
     ("review", 6, [150] * 5 + [280]),
 ]
 LOOK_STEPS = 16  # rows 9 and 10, clockwise from up in 22.5 degree steps
+# Deskchap's own addition to the format, which Codex does not play: cells 6 and 7 of the
+# running row hold a glance at the terminal and a pause to think, shown this
+# long (ms). The app plays the typing loop TYPING_LOOPS times, then these two
+# (docs/architecture.md, "Pets").
+RUNNING_PAUSE = [1200, 1600]
+TYPING_LOOPS = 4
 
 # ---------------------------------------------------------------- palette
 
@@ -320,12 +328,6 @@ def polygon(pts: list[tuple[float, float]]) -> set:
     return out
 
 
-def disc(cx: float, cy: float, r: float) -> set:
-    return {(i, j) for j in range(int(cy - r) - 1, int(cy + r) + 2)
-            for i in range(int(cx - r) - 1, int(cx + r) + 2)
-            if (i + 0.5 - cx) ** 2 + (j + 0.5 - cy) ** 2 <= r * r}
-
-
 def capsule(pts: list[tuple[float, float]], r: float) -> set:
     """Cells whose centre is within r of a polyline: a limb."""
     xs = [p[0] for p in pts]
@@ -510,7 +512,11 @@ def draw_visor(cv: Canvas, p: dict, ox: int, oy: int) -> None:
             led([(x + (i if s < 0 else 3 - i), y + ey, "led_dim") for i, y in brow])
             led([(x + i, 25 + ey + j, "led") for i in range(4) for j in range(2)])
         for y in p["tear"]:
-            led([(R + 3, y + ey, "tear")])
+            q = (R + 3, y + ey)
+            if q in plate:
+                led([(q[0], q[1], "tear")])
+            elif cv.get(*q) in METAL:  # the tear has run off the visor onto the helmet
+                cv.set(q[0], q[1], "tear")
     elif kind == "happy":
         for x in (L, R):
             led([(x, 25 + ey, "led"), (x + 1, 24 + ey, "led_core"), (x + 2, 24 + ey, "led_core"), (x + 3, 25 + ey, "led"),
@@ -521,15 +527,35 @@ def draw_visor(cv: Canvas, p: dict, ox: int, oy: int) -> None:
 # Arms hang at the sides of the torso. A resting arm is a 2 px column under a
 # joint; walking arms swing a pixel forward or back; raised arms are limbs
 # that bend at the elbow, given as points from the shoulder for the right arm
-# (the left one mirrors them).
+# (the left one mirrors them), with a round mitt for a hand.
 
 RAISED = {
     # (elbow, hand), from the shoulder joint of the right arm
     "out": ((3.5, -1.0), (7.5, -4.0)),
-    "high": ((4.5, -2.5), (9.5, -8.0)),
-    "tilt": ((4.5, -2.5), (11.0, -5.0)),
+    "high": ((5.5, -2.0), (8.5, -9.5)),
+    "tilt": ((5.5, -2.0), (12.5, -6.0)),
     "yay": ((3.0, -1.5), (8.0, -5.5)),
+    "chin": ((5.0, 3.5), (-1.0, -5.0)),  # the elbow out, the mitt on the chin
 }
+
+# A mitt: the hand of a raised arm or of an arm on the keyboard. It is lit from
+# the upper left, so both hands use it as it is.
+MITT = [
+    ".LLM.",
+    "LLMMS",
+    "LMMMS",
+    ".SSD.",
+]
+MITT_COLOURS = {"L": "metal_light", "M": "metal", "S": "metal_shade", "D": "metal_deep"}
+
+
+def mitt_at(x: int, y: int) -> Pixels:
+    """The mitt with its top left corner at (x, y)."""
+    return {(x + i, y + j): MITT_COLOURS[ch] for j, row in enumerate(MITT) for i, ch in enumerate(row) if ch != "."}
+
+
+# How far a hanging arm swings, in columns towards where the robot faces.
+SWING = {"rest": 0, "fwd": 1, "back": -1, "fwd2": 2, "back2": -2}
 
 
 def arm_column(side: int) -> int:
@@ -538,16 +564,19 @@ def arm_column(side: int) -> int:
 
 
 def rest_arm(side: int, ox: int, oy: int, swing: int = 0) -> Pixels:
-    """The resting arm; swing moves the forearm and the hand a pixel sideways."""
+    """The resting arm; swing (-2 to 2) moves the forearm and the hand sideways,
+    and a swinging hand rises a row, as the arm turns at the shoulder."""
     sx = arm_column(side) + ox
     arm = {(sx + (0 if side < 0 else 1), y + oy): "joint" for y in (37, 38)}
-    for y in range(39, 44):
-        d = swing if y >= 41 else 0
-        arm.update({(sx + k + d, y + oy): ("metal" if k == 0 else "metal_shade") for k in (0, 1)})
+    step = (swing > 0) - (swing < 0)
     hy = 44 - (1 if swing else 0)
+    for y in range(39, hy):
+        if abs(swing) == 2:
+            d = 0 if y < 40 else (step if y < 42 else swing)
+        else:
+            d = swing if y >= 41 else 0
+        arm.update({(sx + k + d, y + oy): ("metal" if k == 0 else "metal_shade") for k in (0, 1)})
     arm.update({(sx + swing, hy + oy): "metal_shade", (sx + 1 + swing, hy + oy): "metal_deep"})
-    if swing:
-        arm = {q: c for q, c in arm.items() if q[1] <= hy + oy}
     return arm
 
 
@@ -565,11 +594,7 @@ def raised_arm(side: int, kind: str, ox: int, oy: int) -> tuple[Pixels, Pixels]:
         limb[(x, y)] = "metal" if lit else "metal_shade"
     joint = {(math.floor(shoulder[0]), math.floor(shoulder[1]) + k): "joint" for k in (0, 1)}
     limb.update(joint)
-    palm = disc(hand[0], hand[1], 1.8)
-    hand_px = {}
-    for (x, y) in palm:
-        hand_px[(x, y)] = "metal_light" if (x + 0.5 < hand[0] and y + 0.5 < hand[1] + 0.5) else "metal"
-    return limb, hand_px
+    return limb, mitt_at(math.floor(hand[0] - 2.0), math.floor(hand[1] - 1.5))
 
 
 LEG_X = (20, 26)  # left column of each 2 px leg
@@ -610,8 +635,11 @@ def draw_body(cv: Canvas, p: dict, ox: int, oy: int, feet_oy: int) -> None:
     def arm_fills(side: int, kind: str):
         if kind in RAISED:
             return raised_arm(side, kind, ox, oy)
-        swing = {"rest": 0, "fwd": 1, "back": -1}[kind] * (t or 1)
-        inset = -side if (t and side == -t) else 0  # the near arm comes in front of the torso
+        swing = SWING[kind] * (t or 1)
+        near = bool(t) and side == -t
+        if near and swing * t > 1:
+            swing = t  # swung forward, the near arm comes towards you: it looks shorter
+        inset = -side if near else 0  # the near arm comes in front of the torso
         return rest_arm(side, ox + inset, oy, swing), {}
 
     for side, kind in back:
@@ -620,7 +648,9 @@ def draw_body(cv: Canvas, p: dict, ox: int, oy: int, feet_oy: int) -> None:
     paint(cv, shade_blob(torso))
     for side, kind in front:
         limb, hand = arm_fills(side, kind)
-        paint(cv, limb, soft=True)
+        # facing you, the arms are seams of the armour; turned, the near arm is
+        # a limb in front of the torso, with its own outline
+        paint(cv, limb, soft=not t)
         if hand:
             paint(cv, hand)
     # legs: the far one first when the robot turns
@@ -673,14 +703,16 @@ KEYBOARD = [
 ]
 KEY_COLOURS = {"T": "joint_light", "k": "metal", "s": "metal_shade", "b": "joint", "f": "metal_deep"}
 
-# The left typing arm, from column 13 and row 37: J the shoulder joint, a the
-# arm, H the hand. A hand that is down rests on the keys, one that is up is three
-# rows higher. The right arm mirrors the left one.
-TYPING_ARM = {
-    True: ["...J", "...J", "...aa", "...aa", "...aa", "...aa", "...aa", "...HHH", "...HHHH", "....HH"],
-    False: ["...J", "...J", "...aa", "...aa", "...HHH", "...HHHH", "....HH"],
-}
-GLOW_X = 15  # first column of the keys that glow under the left hand
+# A mitt on the keyboard, by the row of its top: a mitt at rest lies on the keys,
+# one that presses sinks a row into them, one that is up hangs over the back of
+# the keyboard. The arm above it is the resting arm, only as long as it needs to
+# be: the forearm comes towards you, so less of it shows as the mitt goes up.
+MITT_TOP = {"up": 41, "rest": 43, "press": 44}
+MITT_X = 15  # left column of the left mitt; the right one mirrors it
+
+
+def mitt_x(side: int) -> int:
+    return MITT_X if side < 0 else GW - MITT_X - len(MITT[0])
 
 
 def draw_keyboard(cv: Canvas, ox: int, oy: int) -> None:
@@ -688,34 +720,30 @@ def draw_keyboard(cv: Canvas, ox: int, oy: int) -> None:
                for j, row in enumerate(KEYBOARD) for i, ch in enumerate(row)})
 
 
-def light_keys(cv: Canvas, side: int, ox: int, oy: int) -> None:
-    """The keys under a hand that is down glow, brightest right under it."""
-    for i in range(6):
-        x = GLOW_X + i if side < 0 else 47 - (GLOW_X + i)
-        for j in (2, 3):
-            if KEYBOARD[j][x - KEYBOARD_X] in "ks":
-                cv.set(x + ox, KEYBOARD_Y + j + oy, "led_core" if 1 <= i <= 4 and j == 3 else "led")
+def light_keys(cv: Canvas, mitt: Pixels) -> None:
+    """A mitt presses a key: light shows right under it and the keys around it glow.
+
+    Drawn after the mitt, which covers the keys it sits on."""
+    xs = [x for x, _ in mitt]
+    under = max(y for _, y in mitt) + 1  # the row of the outline under the mitt
+    for x in range(min(xs) - 1, max(xs) + 2):
+        for y in range(under - 2, under + 1):
+            if (x, y) in mitt:
+                continue
+            if y == under and (x, y - 1) in mitt:
+                cv.set(x, y, "led_core")
+            elif cv.get(x, y) in ("metal", "metal_shade"):  # a key, not the case or the outline
+                cv.set(x, y, "led")
 
 
-def typing_arm(side: int, down: bool, ox: int, oy: int) -> tuple[Pixels, Pixels]:
-    """An arm on the keyboard: the limb, and the hand drawn on top of it."""
-    cells = {}
-    for j, row in enumerate(TYPING_ARM[down]):
-        for i, ch in enumerate(row):
-            if ch != ".":
-                x = 13 + i if side < 0 else 47 - (13 + i)
-                cells[(x + ox, 37 + j + oy)] = ch
-    limb, hand = {}, {}
-    for (x, y), ch in cells.items():
-        if ch == "J":
-            limb[(x, y)] = "joint"
-        elif ch == "a":
-            limb[(x, y)] = "metal" if cells.get((x - 1, y)) != "a" else "metal_shade"
-        else:
-            below = cells.get((x, y + 1)) == "H"
-            left = cells.get((x - 1, y)) == "H"
-            hand[(x, y)] = "metal_light" if below and left else "metal"
-    return limb, hand
+def typing_arm(side: int, hand: str, ox: int, oy: int) -> tuple[Pixels, Pixels]:
+    """An arm on the keyboard (hand "up", "rest" or "press"): the limb, and the mitt."""
+    top = MITT_TOP[hand]
+    sx = arm_column(side) + ox
+    limb = {(sx + (0 if side < 0 else 1), y + oy): "joint" for y in (37, 38)}
+    for y in range(39, top):
+        limb.update({(sx + k, y + oy): ("metal" if k == 0 else "metal_shade") for k in (0, 1)})
+    return limb, mitt_at(mitt_x(side) + ox, top + oy)
 
 
 TERM_X, TERM_Y = 36, 1  # top left of the terminal window, its outline included
@@ -787,10 +815,23 @@ def fx_sparkle(cv: Canvas, x: int, y: int, r: int = 3) -> None:
     cv.set(x, y, "white")
 
 
+# Puffs of smoke by size, lit from the upper left: K the lit side, k the rest.
+PUFFS = [
+    ["KK.", "Kkk", ".kk"],
+    [".KK.", "KKkk", "Kkkk", ".kk."],
+    [".KKK.", "KKKkk", "KKkkk", "Kkkkk", ".kkk."],
+]
+
+
 def fx_smoke(cv: Canvas, puffs) -> None:
+    """Soft round puffs of smoke, without an outline; a puff grows as it rises
+    (r from SMOKE_PATH)."""
     for (cx, cy, r) in puffs:
-        for q in disc(cx, cy, r):
-            cv.set(*q, "smoke_light" if q[1] < cy else "smoke")
+        rows = PUFFS[0 if r < 1.7 else (1 if r < 2.3 else 2)]
+        w, h = len(rows[0]), len(rows)
+        x0, y0 = math.floor(cx - w / 2 + 0.5), math.floor(cy - h / 2 + 0.5)
+        stamp(cv, {(x0 + i, y0 + j): ("smoke_light" if ch == "K" else "smoke")
+                   for j, row in enumerate(rows) for i, ch in enumerate(row) if ch != "."})
 
 
 # The smoke rises from the right of the helmet: (y: x, radius) along its path.
@@ -801,16 +842,17 @@ SMOKE_PATH = {
 }
 
 
-def smoke_puffs(phase: int, keep: int = 4) -> list[tuple[float, float, float]]:
-    """The puffs after phase rows of rising, 4 rows apart, the newest first.
-    keep limits the stream to its newest puffs, for the start of the smoke."""
+def smoke_puffs(frame: int) -> list[tuple[float, float, float]]:
+    """The smoke `frame` frames after the first puff left the helmet (in the
+    frame where Chap jolts, hidden by its ear): a puff leaves every second frame
+    and rises two rows a frame, so the stream grows from a wisp."""
     out = []
-    for k in range(4):
-        y = 16 - 4 * k - phase
+    for born in range(0, frame + 1, 2):
+        y = 14 - 2 * (frame - born)
         if y in SMOKE_PATH:
             x, r = SMOKE_PATH[y]
             out.append((x, float(y), r))
-    return out[:keep]
+    return out
 
 
 def fx_zap(cv: Canvas, x: int, y: int) -> None:
@@ -841,10 +883,10 @@ DEFAULT_POSE = dict(
     core=0,  # column of the bright core in focused eyes
     tear=(),  # rows of the tear under the right eye, when sad
     heart="on",  # on, bright, dim, off
-    arms=("rest", "rest"),  # rest, fwd, back, or a raised arm from RAISED
+    arms=("rest", "rest"),  # a hanging arm from SWING, a raised arm from RAISED, or none
     feet=((0, 0), (0, 0)),  # (dx, lift) of the left and the right foot
     feet_dy=0,  # extra rows for both feet (+ down), legs hanging in a jump
-    typing=None,  # (left hand down, right hand down) on the keyboard, or None
+    typing=None,  # (left, right) mitts on the keyboard (up, rest, press) or raised (RAISED); or None
     term=None,  # lines of the terminal window beside the head, or None
     fx=(),  # (name, args...) drawn in front
 )
@@ -871,15 +913,15 @@ def render(p: dict) -> Canvas:
     draw_body(cv, p, ox, oy, p["y"] + p["feet_dy"])
     draw_heart(cv, p["heart"], ox + t, oy)
     if p["typing"] is not None:
-        down = dict(zip((-1, 1), p["typing"]))
+        hands = dict(zip((-1, 1), p["typing"]))
         draw_keyboard(cv, ox, p["y"])
         for side in (-1, 1):
-            limb, hand = typing_arm(side, down[side], ox, oy)
-            paint(cv, limb, soft=True)
-            paint(cv, hand)
-        for side in (-1, 1):
-            if down[side]:
-                light_keys(cv, side, ox, p["y"])
+            raised = hands[side] in RAISED
+            limb, mitt = (raised_arm if raised else typing_arm)(side, hands[side], ox, oy)
+            paint(cv, limb, soft=not raised)  # a raised arm is in front of the helmet
+            paint(cv, mitt)
+            if hands[side] == "press":
+                light_keys(cv, mitt)
     if p["term"] is not None:
         draw_terminal(cv, p["term"])
     for name, *args in p["fx"]:
@@ -888,10 +930,11 @@ def render(p: dict) -> Canvas:
 
 
 # ---------------------------------------------------------------- animation rows
-# The key poses (idle frame 0, waiting frame 2, failed frame 3 and review
-# frame 5) are the approved concept, pixel for pixel; the other frames move
-# around them. Running frame 3 shows Chap typing under its terminal, with a
-# command half typed. tools/make_lineup.py shows those five cells.
+# The key poses (idle frame 0, waiting frame 2 and review frame 5) are the
+# approved concept, pixel for pixel, and failed frame 3 keeps its face, ears and
+# dark heart; the other frames move around them. Running frame 3 shows Chap
+# typing under its terminal, a key lit under its mitt. tools/make_lineup.py
+# shows those five cells.
 
 KEY_FRAMES = {"idle": 0, "waiting": 2, "running": 3, "failed": 3, "review": 5}
 
@@ -909,14 +952,14 @@ def mirror_pose(p: dict) -> dict:
 
 
 def row_idle() -> list[dict]:
-    # a calm breath, the heart beats, an ear twitches, a blink
+    """A calm breath: the heart beats, the body sinks a row and rises, a blink."""
     return [
         pose(),
-        pose(bob=1, heart="bright"),
-        pose(bob=1, ears=(4, 30)),
-        pose(ears=(4, 25), heart="dim"),
-        pose(eyes="blink", heart="dim"),
-        pose(ears=(2, 22)),
+        pose(heart="bright"),
+        pose(bob=1),
+        pose(bob=1, heart="dim"),
+        pose(bob=1, eyes="blink", heart="dim"),
+        pose(),
     ]
 
 
@@ -928,11 +971,12 @@ def row_run_right() -> list[dict]:
     r_dx = l_dx[4:] + l_dx[:4]
     r_lift = l_lift[4:] + l_lift[:4]
     lean = [-9, -6, -4, -7, -9, -6, -4, -7]
-    # each arm swings against the leg on its own side: forward while that foot is back
-    arm_l = ["fwd", "fwd", "rest", "back", "back", "back", "rest", "fwd"]
-    arm_r = ["back", "back", "rest", "fwd", "fwd", "fwd", "rest", "back"]
+    # each arm swings against the leg on its own side: forward while that foot is
+    # back, furthest at the ends of the stride
+    arm_l = ["fwd2", "fwd", "rest", "back", "back2", "back", "rest", "fwd"]
+    arm_r = ["back2", "back", "rest", "fwd", "fwd2", "fwd", "rest", "back"]
     return [
-        pose(turn=1, bob=bob[i], ears=(4, 22), ear_lean=lean[i], eyes="blink" if i == 6 else "open",
+        pose(turn=1, bob=bob[i], ears=(4, 22), ear_lean=lean[i],
              feet=((l_dx[i], l_lift[i]), (r_dx[i], r_lift[i])), arms=(arm_l[i], arm_r[i]),
              heart="bright" if i in (1, 5) else "on")
         for i in range(8)
@@ -953,35 +997,34 @@ def row_waving() -> list[dict]:
 
 
 def row_jumping() -> list[dict]:
+    """A crouch, a hop with the ears trailing and the arms up, the legs reach for
+    the ground, and a landing that squashes a row with the feet apart."""
     up = ("yay", "yay")
     return [
         pose(bob=2, eyes="happy", ears=(30, 42)),
         pose(y=-4, feet_dy=1, eyes="wide", ears=(72, 68), arms=("out", "out"), heart="bright"),
         pose(y=-6, feet_dy=1, eyes="happy", ears=(60, 56), arms=up, heart="bright"),
-        pose(y=-2, eyes="open", ears=(44, 34), arms=("out", "out")),
-        pose(bob=1, eyes="happy", ears=(14, 34)),
+        pose(y=-2, feet_dy=1, eyes="open", ears=(44, 34), arms=("out", "out")),
+        pose(bob=1, eyes="happy", ears=(14, 34), feet=((-1, 0), (1, 0))),
     ]
 
 
 def row_failed() -> list[dict]:
-    """A fault: a spark, the ears drop, the heart goes dark, smoke rises."""
-    sad = dict(eyes="sad", heart="off")
+    """A fault: a spark on the helmet, the ears drop, the heart sputters out and
+    Chap slumps a row; smoke rises where the spark was and a tear runs down."""
+    sad = dict(eyes="sad", heart="off", bob=1)
+    tears = [(27,), (27, 28), (29, 30), (31, 32), (33, 34), ()]
+    ears = [(150, 155), (165, 165), (172, 160), (165, 165), (160, 172), (165, 165)]
     return [
-        pose(x=-1, eyes="shock", ears=(0, 2), heart="dim", fx=(("zap", 38, 2),)),
+        pose(x=-1, eyes="shock", ears=(0, 2), heart="dim", fx=(("zap", 36, 10),)),
         pose(x=1, eyes="shock", ears=(55, 62), heart="on"),
-        pose(**sad, ears=(150, 155), tear=(27,), fx=(("smoke", smoke_puffs(3, 3)),)),
-        pose(**sad, ears=(165, 165), tear=(27, 28), fx=(("smoke", smoke_puffs(0)),)),
-        pose(**sad, ears=(172, 160), tear=(28,), fx=(("smoke", smoke_puffs(1)),)),
-        pose(**sad, ears=(165, 165), fx=(("smoke", smoke_puffs(2)),)),
-        pose(**sad, ears=(160, 172), fx=(("smoke", smoke_puffs(3)),)),
-        pose(**sad, ears=(165, 165), tear=(27,), fx=(("smoke", smoke_puffs(0)),)),
-    ]
+    ] + [pose(**sad, ears=ears[i], tear=tears[i], fx=(("smoke", smoke_puffs(i + 1)),)) for i in range(6)]
 
 
 def row_waiting() -> list[dict]:
     """Needs you: the black ear bends towards a bobbing question mark."""
     q = [2, 1, 0, 0, 1, 2]
-    black = [80, 76, 72, 66, 70, 78]
+    black = [80, 77, 72, 68, 70, 76]  # follows the question mark a frame late
     eyes = ["wide", "wide", "wide", "wide", "blink", "wide"]
     return [pose(eyes=eyes[i], ears=(4, black[i]), fx=(("question", 39, q[i]),)) for i in range(6)]
 
@@ -989,25 +1032,38 @@ def row_waiting() -> list[dict]:
 # What the terminal shows while Chap works: it types a command after the blue
 # prompt, presses return, a line of output appears and everything scrolls up a
 # line. Each loop adds a command and an output line, so it loops without a jump.
-COMMAND = "p.ttt"
+COMMAND = "p.tttt"
 OUTPUT = "ttttt"
+RAN = [OUTPUT, "", COMMAND, "", OUTPUT]  # after return: the command and its output
+TYPING_EARS = (2, -1)  # the black ear stays clear of the terminal
+
+
+def typed(n: int) -> list[str]:
+    """The screen with n characters of the next command typed, and the cursor."""
+    return [COMMAND, "", OUTPUT, "", "p." + "t" * n + "c"]
 
 
 def row_running() -> list[dict]:
-    """Working: Chap types, the keys glow under its hands, lines appear in the terminal."""
-    hands = [(True, False), (False, True)] * 3  # the hands go down in turn
-    screens = [
-        [COMMAND, "", OUTPUT, "", "p.c"],
-        [COMMAND, "", OUTPUT, "", "p.tc"],
-        [COMMAND, "", OUTPUT, "", "p.ttc"],
-        [COMMAND, "", OUTPUT, "", "p.tttc"],
-        [OUTPUT, "", COMMAND, "", OUTPUT],
-        [OUTPUT, "", COMMAND, "", OUTPUT],
-    ]
+    """Working: Chap types, its eyes down on the keys. The mitts press in turn and
+    the keys glow under them; each press adds a character in the terminal, the
+    fifth is return, and the output comes while both mitts rest."""
+    hands = [("up", "press"), ("press", "up"), ("up", "press"), ("press", "up"), ("rest", "press"), ("rest", "rest")]
+    screens = [typed(1), typed(2), typed(3), typed(4), RAN, RAN]
     heart = ["on", "bright", "on", "on", "bright", "on"]
-    return [pose(eyes="focus", core=1, eye_dx=1, eye_dy=-1, ears=(2, -1), arms=("none", "none"),
-                 typing=hands[i], term=screens[i], heart=heart[i])
+    return [pose(eye_dy=1, ears=TYPING_EARS, arms=("none", "none"), typing=hands[i], term=screens[i], heart=heart[i])
             for i in range(6)]
+
+
+def running_pause() -> list[dict]:
+    """Cells 6 and 7 of the running row, Deskchap's own (see RUNNING_PAUSE): Chap
+    looks up at the output, then lifts a mitt to its chin and thinks, looking up
+    the other way, while a new prompt waits."""
+    work = dict(arms=("none", "none"))
+    # The orange ear tilts out to 8 degrees: at 10 its outline kinks halfway up.
+    return [
+        pose(**work, eye_dx=1, eye_dy=-1, ears=(4, -1), typing=("rest", "rest"), term=RAN),
+        pose(**work, eye_dx=-1, eye_dy=-1, ears=(8, -3), typing=("chin", "rest"), term=typed(0)),
+    ]
 
 
 # A short diff in the terminal: a line that stays, one removed, one added.
@@ -1041,7 +1097,7 @@ def look_poses() -> list[dict]:
         frames.append(
             pose(
                 eye_dx=rnd(3.4 * sn) - 3 * turn,
-                eye_dy=max(-1, rnd(-1.8 * cs)),
+                eye_dy=rnd(-2.2 * cs),  # looking up, the eyes reach the top of the visor
                 head_dx=rnd(1.0 * sn),
                 turn=turn,
                 bob=1 if cs < -0.6 else 0,
@@ -1073,6 +1129,8 @@ def build_frames() -> tuple[dict[str, list[Canvas]], list[Canvas]]:
     rows = {name: [render(p) for p in ROW_POSES[name]()] for name, _, _ in ROWS}
     for name, count, durations in ROWS:
         assert len(rows[name]) == count == len(durations), name
+    rows["running-pause"] = [render(p) for p in running_pause()]
+    assert len(rows["running-pause"]) == len(RUNNING_PAUSE)
     looks = [render(p) for p in look_poses()]
     assert len(looks) == LOOK_STEPS
     for name, frames in list(rows.items()) + [("look", looks)]:
@@ -1087,6 +1145,9 @@ def build_atlas(rows: dict[str, list[Canvas]], looks: list[Canvas]) -> Image.Ima
     for r, (name, _, _) in enumerate(ROWS):
         for c, cv in enumerate(rows[name]):
             atlas.paste(cv.image(SCALE), (c * CELL_W, r * CELL_H))
+    running = [name for name, _, _ in ROWS].index("running")
+    for c, cv in enumerate(rows["running-pause"], start=6):
+        atlas.paste(cv.image(SCALE), (c * CELL_W, running * CELL_H))
     # Codex v2 keeps a neutral look frame in row 0, column 6 (its validator
     # expects it). Deskchap never reads that cell; it is idle frame 0.
     atlas.paste(rows["idle"][0].image(SCALE), (6 * CELL_W, 0))
@@ -1182,7 +1243,11 @@ def contact_sheet(atlas: Image.Image) -> Image.Image:
     label_w, pad, head = 150, 6, 30
     labels = [name for name, _, _ in ROWS] + ["look 000-157.5", "look 180-337.5"]
     width = label_w + COLUMNS * (cw + pad) + pad
-    height = head + len(labels) * (ch + pad) + pad + 24
+    notes = [
+        "The 7th idle cell is the neutral look frame Codex v2 expects, a copy of idle frame 0. Deskchap does not read it.",
+        "The 7th and 8th running cells are Deskchap's own: a glance at the terminal and a pause to think. Codex plays only the first 6.",
+    ]
+    height = head + len(labels) * (ch + pad) + pad + 24 * len(notes)
     sheet = Image.new("RGBA", (width, height), SHEET_BG)
     draw = ImageDraw.Draw(sheet)
     f = font(16)
@@ -1195,8 +1260,8 @@ def contact_sheet(atlas: Image.Image) -> Image.Image:
             draw.rectangle([x, y, x + cw - 1, y + ch - 1], fill=SHEET_CELL)
             cell = atlas.crop((c * CELL_W, r * CELL_H, (c + 1) * CELL_W, (r + 1) * CELL_H))
             sheet.alpha_composite(cell.resize((cw, ch), Image.NEAREST), (x, y))
-    note = "The 7th idle cell is the neutral look frame Codex v2 expects, a copy of idle frame 0. Deskchap does not read it."
-    draw.text((pad + 4, height - 24), note, fill=SHEET_TEXT, font=f)
+    for k, note in enumerate(notes):
+        draw.text((pad + 4, height - 24 * (len(notes) - k)), note, fill=SHEET_TEXT, font=f)
     return sheet
 
 
@@ -1269,22 +1334,33 @@ def union_box(canvases: list[Canvas], margin: int = 1) -> tuple[int, int, int, i
     return (max(0, x0 - margin), max(0, y0 - margin), min(GW, x1 + margin), min(GH, y1 + margin))
 
 
+def running_sequence(rows: dict[str, list[Canvas]]) -> tuple[list[Canvas], list[int]]:
+    """The running row as the app plays it: the typing loop TYPING_LOOPS times,
+    then the glance and the pause to think, with their durations."""
+    d = {name: d for name, _, d in ROWS}["running"]
+    return rows["running"] * TYPING_LOOPS + rows["running-pause"], d * TYPING_LOOPS + RUNNING_PAUSE
+
+
 def write_preview(rows: dict[str, list[Canvas]], looks: list[Canvas], path: Path) -> None:
     """Several states in sequence at the contract timings, about 240 px tall."""
     durations = {name: d for name, _, d in ROWS}
     plan = [
-        ("idle", 2), ("waving", 2), ("idle", 1), ("running", 3), ("waiting", 3),
+        ("idle", 2), ("waving", 2), ("idle", 1), ("running", 1), ("waiting", 3),
         ("review", 1), ("failed", 1), ("idle", 1), ("look", 1),
     ]
-    used = []
+    used = looks + rows["running-pause"]
     for name, _ in plan:
-        used += looks if name == "look" else rows[name]
+        used += [] if name == "look" else rows[name]
     box = union_box(used)
     scale = 5
     frames, times = [], []
     for name, loops in plan:
-        seq = looks if name == "look" else rows[name]
-        d = [110] * LOOK_STEPS if name == "look" else durations[name]
+        if name == "look":
+            seq, d = looks, [110] * LOOK_STEPS
+        elif name == "running":
+            seq, d = running_sequence(rows)
+        else:
+            seq, d = rows[name], durations[name]
         label = {"running": "running (busy)", "look": "looking around"}.get(name, name)
         for _ in range(loops):
             for cv, t in zip(seq, d):
@@ -1352,7 +1428,10 @@ def main() -> int:
     out.mkdir(parents=True, exist_ok=True)
 
     if args.row:
-        seq = [render(p) for p in (look_poses() if args.row == "look" else ROW_POSES[args.row]())]
+        poses = look_poses() if args.row == "look" else ROW_POSES[args.row]()
+        if args.row == "running":
+            poses += running_pause()
+        seq = [render(p) for p in poses]
         for i, cv in enumerate(seq):
             if cv.clipped:
                 print(f"frame {i}: {cv.clipped} pixels outside")
@@ -1375,8 +1454,11 @@ def main() -> int:
     written.append(p)
     # One GIF per row, at the real cell size (192 x 208), like make_tama.py.
     for name, _, d in ROWS:
+        seq = rows[name]
+        if name == "running":
+            seq, d = running_sequence(rows)
         p = media / f"{PET_ID}-{name}.gif"
-        save_gif([cv.image(SCALE) for cv in rows[name]], d, p)
+        save_gif([cv.image(SCALE) for cv in seq], d, p)
         written.append(p)
     p = media / f"{PET_ID}-look.gif"
     save_gif([cv.image(SCALE) for cv in looks], [110] * LOOK_STEPS, p)

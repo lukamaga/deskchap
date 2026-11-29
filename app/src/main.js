@@ -19,7 +19,6 @@ const ROW = {
   running: 7,
   review: 8,
 };
-const FRAMES = [6, 8, 8, 4, 5, 8, 6, 6, 6];
 
 /** `n` frames of `ms`, the last one `last` ms. */
 function each(n, ms, last) {
@@ -39,6 +38,15 @@ const DURATIONS = {
   running: each(6, 120, 220),
   review: each(6, 150, 280),
 };
+
+// Deskchap's own addition to the format: a pet that draws cells 6 and 7 of the
+// running row types for 4 loops, then glances at its work (cell 6) and stops to
+// think (cell 7). Other pets loop the 6 frames.
+const TYPING_LOOPS = 4;
+const RUNNING_PAUSE = [
+  [6, 1200],
+  [7, 1600],
+];
 
 // Base states from Rust and how many loops they play before the pet goes idle.
 const BASE_LOOPS = {
@@ -68,7 +76,7 @@ const barEl = document.getElementById("bar");
 const barButtons = [...barEl.querySelectorAll("button")];
 const reducedQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
 
-const view = { pet: null, size: 120, bbox: null, barSpace: 52 };
+const view = { pet: null, size: 120, bbox: null, barSpace: 52, runningPause: false };
 const state = {
   base: "idle",
   token: 0,
@@ -81,7 +89,7 @@ const state = {
   composing: false, // the compose window is open
   hidden: false, // the app hid the window
 };
-const anim = { name: null, kind: null, frame: 0, loops: 0, timer: 0 };
+const anim = { name: null, kind: null, cells: [], frame: 0, loops: 0, timer: 0 };
 
 function reduced() {
   return reducedQuery.matches || state.systemReduced;
@@ -97,9 +105,16 @@ function draw(row, col) {
 
 // ---- Animation -----------------------------------------------------------
 
+/** One loop of a row: [column, ms] for each cell it shows. */
+function cells(name) {
+  const loop = DURATIONS[name].map((ms, col) => [col, ms]);
+  if (name !== "running" || !view.runningPause || reduced()) return loop;
+  return [...Array(TYPING_LOOPS).fill(loop).flat(), ...RUNNING_PAUSE];
+}
+
 function play(name, kind, loops) {
   clearTimeout(anim.timer);
-  Object.assign(anim, { name, kind, frame: 0, loops });
+  Object.assign(anim, { name, kind, cells: cells(name), frame: 0, loops });
   draw(ROW[name], 0);
   schedule();
 }
@@ -111,14 +126,13 @@ function paused() {
 
 function schedule() {
   if (paused()) return;
-  const d = DURATIONS[anim.name];
   // Reduced motion: hold the first frame for the length of one loop.
-  const ms = reduced() ? d.reduce((a, b) => a + b, 0) : d[anim.frame];
+  const ms = reduced() ? anim.cells.reduce((sum, [, t]) => sum + t, 0) : anim.cells[anim.frame][1];
   anim.timer = setTimeout(step, ms);
 }
 
 function step() {
-  const n = FRAMES[ROW[anim.name]];
+  const n = anim.cells.length;
   anim.frame = reduced() ? n : anim.frame + 1;
   if (anim.frame >= n) {
     anim.frame = 0;
@@ -128,7 +142,7 @@ function step() {
       return;
     }
   }
-  draw(ROW[anim.name], anim.frame);
+  draw(ROW[anim.name], anim.cells[anim.frame][0]);
   schedule();
 }
 
@@ -245,36 +259,50 @@ function layout() {
   if (view.pet) invoke("set_hit_rects", { rects }).catch(() => {});
 }
 
-/**
- * Union of the opaque pixels of all cells, in cell coordinates. Used so clicks on
- * the transparent margin of a cell go through to the app underneath.
- */
-function opaqueBox(img) {
+/** The atlas's pixels (ImageData), or null when the webview cannot read them. */
+function atlasPixels(img) {
   try {
     const c = document.createElement("canvas");
     c.width = img.naturalWidth;
     c.height = img.naturalHeight;
     const g = c.getContext("2d", { willReadFrequently: true });
     g.drawImage(img, 0, 0);
-    const data = g.getImageData(0, 0, c.width, c.height).data;
-    let minX = CELL_W, minY = CELL_H, maxX = -1, maxY = -1;
-    for (let y = 0; y < c.height; y++) {
-      const cy = y % CELL_H;
-      const rowStart = y * c.width * 4;
-      for (let x = 0; x < c.width; x++) {
-        if (data[rowStart + x * 4 + 3] > 24) {
-          const cx = x % CELL_W;
-          if (cx < minX) minX = cx;
-          if (cx > maxX) maxX = cx;
-          if (cy < minY) minY = cy;
-          if (cy > maxY) maxY = cy;
-        }
-      }
-    }
-    return maxX < 0 ? null : { x: minX, y: minY, w: maxX - minX + 1, h: maxY - minY + 1 };
+    return g.getImageData(0, 0, c.width, c.height);
   } catch (e) {
     return null;
   }
+}
+
+/**
+ * Union of the opaque pixels of all cells, in cell coordinates. Used so clicks on
+ * the transparent margin of a cell go through to the app underneath.
+ */
+function opaqueBox({ data, width, height }) {
+  let minX = CELL_W, minY = CELL_H, maxX = -1, maxY = -1;
+  for (let y = 0; y < height; y++) {
+    const cy = y % CELL_H;
+    const rowStart = y * width * 4;
+    for (let x = 0; x < width; x++) {
+      if (data[rowStart + x * 4 + 3] > 24) {
+        const cx = x % CELL_W;
+        if (cx < minX) minX = cx;
+        if (cx > maxX) maxX = cx;
+        if (cy < minY) minY = cy;
+        if (cy > maxY) maxY = cy;
+      }
+    }
+  }
+  return maxX < 0 ? null : { x: minX, y: minY, w: maxX - minX + 1, h: maxY - minY + 1 };
+}
+
+/** Whether a cell of the atlas has any opaque pixel. */
+function drawn({ data, width, height }, row, col) {
+  for (let y = row * CELL_H; y < Math.min((row + 1) * CELL_H, height); y++) {
+    for (let x = col * CELL_W; x < Math.min((col + 1) * CELL_W, width); x++) {
+      if (data[(y * width + x) * 4 + 3] > 24) return true;
+    }
+  }
+  return false;
 }
 
 async function loadPet() {
@@ -289,7 +317,9 @@ async function loadPet() {
   await img.decode().catch(() => {});
   view.pet = info.pet;
   view.size = info.size;
-  view.bbox = opaqueBox(img);
+  const pixels = atlasPixels(img);
+  view.bbox = pixels && opaqueBox(pixels);
+  view.runningPause = !!pixels && RUNNING_PAUSE.every(([col]) => drawn(pixels, ROW.running, col));
   const root = document.documentElement.style;
   root.setProperty("--pet-w", `${view.size}px`);
   root.setProperty("--pet-h", `${petHeight()}px`);

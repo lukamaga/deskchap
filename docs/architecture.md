@@ -173,6 +173,8 @@ A pet is a folder with `pet.json` and a sprite sheet, in the Codex pet format. [
 | running | 120 each, last 220 |
 | review | 150 each, last 280 |
 
+- Running pause, Deskchap's own addition: when cells 6 and 7 of the `running` row have opaque pixels (alpha above 24, checked by the webview when the atlas loads), the `running` row plays frames 0 to 5 four times (3.28 s), then cell 6 for 1200 ms (a glance at the work) and cell 7 for 1600 ms (a pause to think), and starts over. Chap uses it. Without those cells (all the other shipped pets and Codex pets) the 6 frames loop as before. Reduced motion holds frame 0 as for every row.
+
 `pet.json` fields (`pets.rs`):
 
 | Field | Default | Rule |

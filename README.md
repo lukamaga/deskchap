@@ -252,7 +252,7 @@ The pet shows one state for all sessions. The first row that applies wins:
 | | State | When | Bubble |
 |:---:|---|---|---|
 | <img src="docs/media/chap-waiting.gif" width="64" alt="Chap waiting, its black antenna ear bent towards a question mark"> | **Waiting** | a session asks for a permission, a choice or an answer | `Needs you · my-app` |
-| <img src="docs/media/chap-running.gif" width="64" alt="Chap working, its eyes scanning and signal sparks blinking at its ear tips"> | **Working** | a session is working | none |
+| <img src="docs/media/chap-running.gif" width="64" alt="Chap working: it types on a little keyboard under its terminal, glances up at it and thinks with a mitt on its chin"> | **Working** | a session is working | none |
 | <img src="docs/media/chap-failed.gif" width="64" alt="Chap after a failure: a spark, its ears drop, its heart goes dark and smoke rises"> | **Failed** | a turn ended with an error, and you have not opened that session since | `Failed · api` |
 | <img src="docs/media/chap-review.gif" width="64" alt="Chap reviewing line by line, then smiling with a sparkle"> | **Done** | a turn finished, and you have not opened that session since | `Done · my-app` |
 | <img src="docs/media/chap-idle.gif" width="64" alt="Chap idle, blinking, its heart beating"> | **Idle** | nothing to report | none |
