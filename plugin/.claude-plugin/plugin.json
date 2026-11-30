@@ -9,6 +9,10 @@
   },
   "homepage": "https://github.com/lukamaga/deskchap",
   "repository": "https://github.com/lukamaga/deskchap",
+  "icon": "./.claude-plugin/icon.png",
+  "documentationUrl": "https://github.com/lukamaga/deskchap#readme",
+  "supportUrl": "https://github.com/lukamaga/deskchap/issues",
+  "privacyPolicyUrl": "https://github.com/lukamaga/deskchap#privacy-and-security",
   "license": "MIT",
   "keywords": ["pet", "desktop-pet", "status", "notifications", "hooks", "macos", "windows"],
   "network": {

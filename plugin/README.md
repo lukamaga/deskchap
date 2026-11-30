@@ -2,6 +2,12 @@
 
 This plugin connects Claude Code to the Deskchap desktop pet on macOS and Windows. The pet shows when a session is working, done, failed or waiting for you, and a click on it opens that session.
 
+## Use cases
+
+- **Run several sessions at once.** The pet shows which one is waiting for you, and a click opens exactly that session.
+- **Step away from the computer.** When you come back, the bubble tells you which task is done, which one failed and why.
+- **Hand off a task without switching windows.** Type or dictate it to the pet, and it goes to the session you pick, or to a queue that runs one task after another.
+
 ## Install
 
 ```sh
@@ -13,7 +19,7 @@ Requires Claude Code 2.1.271 or later. On Windows, Claude Code must run hooks wi
 
 ## What it does
 
-- **On session start** (`scripts/start.sh`): if the app answers on `http://127.0.0.1:47823/health`, it sends your settings to the app. If not, it launches the installed app. If no app is installed, it downloads the latest release from GitHub, checks it against `SHA256SUMS`, installs it and launches it. It runs one install at a time and tries a download at most once per hour.
+- **On session start** (`scripts/start.sh`): if the app answers on `http://127.0.0.1:47823/health`, it sends your settings to the app. If not, it launches the installed app. If no app is installed, it downloads the latest release from GitHub (`github.com`, which redirects to `*.githubusercontent.com`), checks it against `SHA256SUMS`, installs it and launches it. The release is the Deskchap app, built from `app/` in this repository by `.github/workflows/release.yml`. It runs one install at a time and tries a download at most once per hour.
   - macOS: `~/Applications/Deskchap.app` (`/Applications/Deskchap.app` is also found)
   - Windows: `%LOCALAPPDATA%\Programs\Deskchap\Deskchap.exe` (`%LOCALAPPDATA%\Deskchap\Deskchap.exe` from the setup is also found)
 - **On every event** (`scripts/emit.sh`): it posts a few fields of the hook input to the app on `127.0.0.1`: `hook_event_name`, `session_id`, `cwd` and `notification_type`, and for `StopFailure` also `error`, the kind of error (for example `rate_limit` or `server_error`), only when it is 1 to 40 lowercase letters or `_`. The pet shows it as the reason, for example `Limit` or `Server error`. Prompts, tool input, `error_details`, messages and the rest stay in the script. Runs whose `CLAUDE_CODE_ENTRYPOINT` starts with `sdk` (`claude -p`, the Agent SDK) send nothing. Events: `SessionStart`, `UserPromptSubmit`, `PermissionRequest`, `Notification`, `PostToolUseFailure`, `Stop`, `StopFailure`, `SessionEnd`.
