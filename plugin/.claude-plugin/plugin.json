@@ -2,7 +2,7 @@
   "name": "deskchap",
   "displayName": "Deskchap",
   "version": "1.1.0",
-  "description": "A desktop pet for Claude Code. It shows when a session is working, done, failed or waiting for you, and opens that session on click.",
+  "description": "A desktop pet that keeps an eye on your Claude Code sessions. It shows which one is working, waiting for you, done or failed and why, and opens it in one click. Send tasks by text or voice, queue several in a row, get told when a session is stuck, and let Claude and Codex review each other's work.",
   "author": {
     "name": "Lukash Magalinski",
     "url": "https://github.com/lukamaga"
