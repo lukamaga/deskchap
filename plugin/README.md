@@ -2,6 +2,8 @@
 
 This plugin connects Claude Code to the Deskchap desktop pet on macOS and Windows. The pet shows when a session is working, done, failed or waiting for you, and a click on it opens that session.
 
+**Beta:** this is the first public version and it is still being tested. See the [known limitations](https://github.com/lukamaga/deskchap#known-limitations) before you rely on it.
+
 ## Use cases
 
 - **Run several sessions at once.** The pet shows which one is waiting for you, and a click opens exactly that session.
