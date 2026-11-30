@@ -11,9 +11,10 @@ const PILL = {
 
 /**
  * The pill's place: under the pet, or above it (above the bubble when one
- * shows) when under the pet it would leave the work area at the bottom; and
- * slid sideways to stay `margin` inside the work area, as far as the window
- * allows. The bubble never moves.
+ * shows) when under the pet it would not be fully inside the work area and
+ * above it would; and slid sideways to stay `margin` inside the work area, as
+ * far as the window allows. The work area is the screen minus the taskbar,
+ * the Dock or the menu bar, on any side. The bubble never moves.
  *
  * @param {object} p
  * @param {{w: number, h: number}} p.win the window size
@@ -26,10 +27,13 @@ const PILL = {
  */
 function placePill({ win, pet, bubble, bar, edges }) {
   const below = Math.round(Math.min(pet.y + pet.h + PILL.gap, win.h - bar.h - PILL.shadow));
-  const above = !!edges && below + bar.h > edges.bottom;
-  const top = above
-    ? Math.max(0, Math.round((bubble ? bubble.y - PILL.bubbleGap : pet.y - PILL.gap) - bar.h))
-    : below;
+  const over = Math.max(0, Math.round((bubble ? bubble.y - PILL.bubbleGap : pet.y - PILL.gap) - bar.h));
+  // How much of the pill's height a top would leave inside the work area.
+  const inside = (top) =>
+    edges ? Math.max(0, Math.min(top + bar.h, edges.bottom) - Math.max(top, edges.top)) : bar.h;
+  // Under the pet unless it does not fit there and fits better above.
+  const above = inside(below) < bar.h && inside(over) > inside(below);
+  const top = above ? over : below;
   let x = (win.w - bar.w) / 2;
   if (edges) {
     const lo = edges.left + PILL.margin;

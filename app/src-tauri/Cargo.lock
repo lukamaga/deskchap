@@ -806,7 +806,7 @@ dependencies = [
 
 [[package]]
 name = "deskchap"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "arboard",
  "base64 0.22.1",
@@ -814,6 +814,7 @@ dependencies = [
  "imagesize",
  "objc2",
  "objc2-app-kit",
+ "objc2-foundation",
  "rfd",
  "serde",
  "serde_json",

@@ -1,0 +1,37 @@
+[
+  {
+    "name": "macOS, this Mac: 1512 x 982 points at 2x, 38 point menu bar (notch), Dock at the bottom",
+    "window": [2026, 150],
+    "scale": 2,
+    "work": [0, 76, 3024, 1780],
+    "edges": { "left": -1013, "top": -37, "right": 499, "bottom": 853 }
+  },
+  {
+    "name": "Windows, 125 percent, taskbar at the bottom",
+    "window": [1500, 900],
+    "scale": 1.25,
+    "work": [0, 0, 1920, 1020],
+    "edges": { "left": -1200, "top": -720, "right": 336, "bottom": 96 }
+  },
+  {
+    "name": "Windows, 150 percent monitor left of the main one (negative x), taskbar on the left",
+    "window": [-2850, 600],
+    "scale": 1.5,
+    "work": [-2808, 0, 2808, 1620],
+    "edges": { "left": 28, "top": -400, "right": 1900, "bottom": 680 }
+  },
+  {
+    "name": "Windows, 200 percent monitor above the main one (negative y), taskbar at the top",
+    "window": [100, -2100],
+    "scale": 2,
+    "work": [0, -2064, 3840, 2064],
+    "edges": { "left": -50, "top": 18, "right": 1870, "bottom": 1050 }
+  },
+  {
+    "name": "Windows, 100 percent, taskbar on the right",
+    "window": [1800, 500],
+    "scale": 1,
+    "work": [0, 0, 1872, 1080],
+    "edges": { "left": -1800, "top": -500, "right": 72, "bottom": 580 }
+  }
+]

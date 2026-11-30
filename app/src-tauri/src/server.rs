@@ -729,7 +729,7 @@ mod tests {
         let m = Mock::default();
         let r = route("GET", "/health", false, true, true, Some("k"), Some(b""), &m);
         assert_eq!(r.status, 200);
-        assert_eq!(r.body.unwrap(), r#"{"name":"deskchap","version":"1.1.0"}"#);
+        assert_eq!(r.body.unwrap(), r#"{"name":"deskchap","version":"1.1.1"}"#);
         assert_eq!(route("GET", "/health", true, true, true, Some("k"), Some(b""), &m).status, 403);
         assert_eq!(route("GET", "/health", false, false, true, Some("k"), Some(b""), &m).status, 403);
         assert_eq!(route("POST", "/hook", false, true, true, Some("k"), None, &m).status, 413);
@@ -1019,7 +1019,7 @@ mod tests {
         let ok = health(port);
         assert!(ok.starts_with("HTTP/1.1 200"), "{ok}");
         assert!(ok.ends_with(&format!("\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{HEALTH}", HEALTH.len())));
-        assert!(ok.contains(r#"{"name":"deskchap","version":"1.1.0"}"#));
+        assert!(ok.contains(r#"{"name":"deskchap","version":"1.1.1"}"#));
 
         // A client that sends half a body must not block the others.
         let mut stalled = connect(port);

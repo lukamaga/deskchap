@@ -13,6 +13,7 @@ mod compose;
 mod cursor;
 mod dialog;
 mod dictation;
+mod drag;
 mod focus;
 mod geometry;
 mod menu;
@@ -939,6 +940,24 @@ fn get_state(app: AppHandle) -> Value {
     json!({"pet": c.pet_state, "reducedMotion": c.reduced_motion, "visible": c.visible, "edges": c.edges})
 }
 
+/// Starts a drag of the pet while the left button is down: on macOS the app
+/// moves the window itself (`drag.rs`), elsewhere the system does.
+#[tauri::command]
+async fn drag_pet(app: AppHandle, window: WebviewWindow) {
+    if window.label() != PET_WINDOW {
+        return;
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let _ = app.run_on_main_thread(move || drag::run(&window));
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = app;
+        let _ = window.start_dragging();
+    }
+}
+
 #[tauri::command]
 fn set_hit_rects(app: AppHandle, rects: Vec<Rect>) {
     core(&app).lock().hit_rects = rects.into_iter().take(8).collect();
@@ -1135,6 +1154,7 @@ pub fn run() {
             get_pet,
             get_state,
             set_hit_rects,
+            drag_pet,
             open_top_session,
             show_menu,
             get_size,

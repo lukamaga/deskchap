@@ -1,6 +1,6 @@
 [package]
 name = "deskchap"
-version = "1.1.0"
+version = "1.1.1"
 description = "A desktop pet for Claude Code"
 license = "MIT"
 edition = "2021"
@@ -32,11 +32,16 @@ sha2 = "0.10"
 objc2 = "0.6"
 objc2-app-kit = { version = "0.3", default-features = false, features = [
   "std",
+  "objc2-core-foundation",
   "NSApplication",
+  "NSEvent",
   "NSResponder",
   "NSRunningApplication",
+  "NSScreen",
+  "NSWindow",
   "NSWorkspace",
 ] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSDate", "NSGeometry"] }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.60", features = [

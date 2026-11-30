@@ -67,6 +67,8 @@ const BAR_HIDE_MS = 1200; // the pill fades out this long after the cursor left
 const BAR_FADE_MS = 120;
 const BAR_SWAP_MS = 100; // the fade out before the pill moves across the pet
 const COMPOSE_GAP_PX = 6; // GAP in compose.rs: a panel above the pet ends this far above `top`
+// macOS: the app drags the window itself (drag.rs), so the pet reaches the top of the screen.
+const MAC = /Mac/.test(navigator.platform);
 
 const petEl = document.getElementById("pet");
 const bubbleEl = document.getElementById("bubble");
@@ -494,7 +496,9 @@ window.addEventListener("pointermove", (e) => {
   if (Math.hypot(e.screenX - press.x, e.screenY - press.y) > DRAG_THRESHOLD_PX) {
     press.dragging = true;
     hideBar();
-    appWindow.startDragging().catch(() => {});
+    const drag = () => appWindow.startDragging().catch(() => {});
+    if (MAC) invoke("drag_pet").catch(drag);
+    else drag();
   }
 });
 

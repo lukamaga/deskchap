@@ -199,6 +199,28 @@ mod tests {
         assert_eq!(edges((0.0, 0.0), 3.0, Rect { x: 0.0, y: 0.0, w: 100.0, h: 100.0 }).right, 33.33);
     }
 
+    /// The cases tests/app/pill.test.mjs places the pill with: both sides
+    /// work the work area out the same way.
+    #[test]
+    fn work_area_edges_match_the_pill_test() {
+        let cases: serde_json::Value =
+            serde_json::from_str(include_str!("../../../tests/app/edges-cases.json")).expect("valid JSON");
+        let n = |v: &serde_json::Value| v.as_f64().expect("a number");
+        for c in cases.as_array().expect("a list") {
+            let w = &c["work"];
+            let work = Rect { x: n(&w[0]), y: n(&w[1]), w: n(&w[2]), h: n(&w[3]) };
+            let e = edges((n(&c["window"][0]), n(&c["window"][1])), n(&c["scale"]), work);
+            let want = &c["edges"];
+            let want = Edges {
+                left: n(&want["left"]),
+                top: n(&want["top"]),
+                right: n(&want["right"]),
+                bottom: n(&want["bottom"]),
+            };
+            assert_eq!(e, want, "{}", c["name"]);
+        }
+    }
+
     #[test]
     fn restore_clamps_to_displays() {
         let main = Rect { x: 0.0, y: 0.0, w: 2880.0, h: 1800.0 };
