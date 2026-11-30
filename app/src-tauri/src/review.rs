@@ -369,6 +369,8 @@ pub struct State {
     pub before: Option<String>,
     /// When the app last queued a prompt for this session (a continue prompt or findings).
     pub own_at: Option<i64>,
+    /// Finished tasks whose diff the git worker has yet to make: a review may follow.
+    pub preparing: u8,
     pub view: View,
 }
 

@@ -65,8 +65,8 @@ const LOOK_TIMEOUT_MS = 1200;
 const DRAG_THRESHOLD_PX = 4;
 const BAR_HIDE_MS = 1200; // the pill fades out this long after the cursor left
 const BAR_FADE_MS = 120;
-const BAR_GAP_PX = 2; // between the pet rect (the feet plus 4 px) and the pill
-const BAR_SHADOW_PX = 10; // room under the pill for its shadow
+const BAR_SWAP_MS = 100; // the fade out before the pill moves across the pet
+const COMPOSE_GAP_PX = 6; // GAP in compose.rs: a panel above the pet ends this far above `top`
 
 const petEl = document.getElementById("pet");
 const bubbleEl = document.getElementById("bubble");
@@ -88,6 +88,7 @@ const state = {
   systemReduced: false,
   composing: false, // the compose window is open
   hidden: false, // the app hid the window
+  edges: null, // the work area from Rust, window-relative, so the pill stays on screen
 };
 const anim = { name: null, kind: null, cells: [], frame: 0, loops: 0, timer: 0 };
 
@@ -230,31 +231,36 @@ function petRect() {
   return { x: left + b.x * s - pad, y: top + b.y * s - pad, w: b.w * s + 2 * pad, h: b.h * s + 2 * pad };
 }
 
-/** Window-relative rect of the pill, from the bottom of the pet rect, so the gap counts too. */
-function barRect() {
-  const pr = petRect();
-  const w = barEl.offsetWidth;
-  const h = barEl.offsetHeight;
-  const top = Math.round(Math.min(pr.y + pr.h + BAR_GAP_PX, window.innerHeight - h - BAR_SHADOW_PX));
-  const from = Math.min(top, pr.y + pr.h);
-  return { x: (window.innerWidth - w) / 2, y: from, w, h: top + h - from, top };
+/** Window-relative rect of the bubble, just above the pet rect. */
+function bubbleRect() {
+  // Layout box, not getBoundingClientRect: the entry animation moves the bubble a little.
+  const w = bubbleEl.offsetWidth;
+  const h = bubbleEl.offsetHeight;
+  return { x: (window.innerWidth - w) / 2, y: Math.max(2, Math.round(petRect().y + 2 - h)), w, h };
+}
+
+/** The pill's place (pill.js): under the pet, or above it at the bottom of the screen. */
+function barPlace() {
+  return placePill({
+    win: { w: window.innerWidth, h: window.innerHeight },
+    pet: petRect(),
+    bubble: bubbleEl.hidden ? null : bubbleRect(),
+    bar: { w: barEl.offsetWidth, h: barEl.offsetHeight },
+    edges: state.edges,
+  });
 }
 
 function layout() {
-  const pr = petRect();
-  const rects = [pr];
+  const rects = [petRect()];
   if (!bubbleEl.hidden) {
-    // Layout box, not getBoundingClientRect: the entry animation moves the pill a little.
-    const w = bubbleEl.offsetWidth;
-    const h = bubbleEl.offsetHeight;
-    const top = Math.max(2, Math.round(pr.y + 2 - h));
-    bubbleEl.style.top = `${top}px`;
-    rects.push({ x: (window.innerWidth - w) / 2, y: top, w, h });
+    const b = bubbleRect();
+    bubbleEl.style.top = `${b.y}px`;
+    rects.push(b);
   }
   if (!barEl.hidden) {
-    const { top, ...rect } = barRect();
-    barEl.style.top = `${top}px`;
-    rects.push(rect);
+    const p = barPlace();
+    moveBar(p);
+    rects.push(p.rect);
   }
   if (view.pet) invoke("set_hit_rects", { rects }).catch(() => {});
 }
@@ -360,6 +366,50 @@ function onCursor({ x, y }) {
 
 let barTimer = 0;
 let barLeaving = false;
+let barAt = null; // where the pill was put last ({x, top, above}), null while it is hidden
+let barSwap = 0;
+
+function setBarPos({ x, top }) {
+  barEl.style.left = `${x}px`;
+  barEl.style.top = `${top}px`;
+}
+
+/** Puts the pill somewhere without a transition. */
+function jumpBar(at) {
+  barEl.style.transition = "none";
+  setBarPos(at);
+  void barEl.offsetWidth; // apply it before the transition comes back
+  barEl.style.transition = "";
+}
+
+/**
+ * Puts the pill at `p`: right there when it just showed or with reduced motion,
+ * else a short slide, or, from under the pet to above it and back, a fade out
+ * and a fade in at the new place with a small drift towards it.
+ */
+function moveBar(p) {
+  const was = barAt;
+  barAt = { x: p.x, top: p.top, above: p.above };
+  if (was && was.x === p.x && was.top === p.top && was.above === p.above) return;
+  if (!was || reduced()) {
+    clearTimeout(barSwap);
+    barEl.classList.remove("swap", "drift-up", "drift-down");
+    jumpBar(p);
+    return;
+  }
+  if (was.above === p.above && !barEl.classList.contains("swap")) {
+    setBarPos(p); // style.css slides it
+    return;
+  }
+  clearTimeout(barSwap);
+  barEl.classList.remove("drift-up", "drift-down");
+  barEl.classList.add("swap");
+  barSwap = setTimeout(() => {
+    barEl.classList.remove("swap");
+    jumpBar(barAt);
+    barEl.classList.add(barAt.above ? "drift-up" : "drift-down");
+  }, BAR_SWAP_MS);
+}
 
 function within(p, r) {
   return p.x >= r.x && p.y >= r.y && p.x < r.x + r.w && p.y < r.y + r.h;
@@ -387,8 +437,10 @@ function leaveBar() {
 
 function hideBar() {
   clearTimeout(barTimer);
+  clearTimeout(barSwap);
   barLeaving = false;
-  barEl.classList.remove("out");
+  barAt = null;
+  barEl.classList.remove("out", "swap", "drift-up", "drift-down");
   barButtons.forEach((b) => b.classList.remove("hot"));
   if (!barEl.hidden) {
     barEl.hidden = true;
@@ -402,7 +454,7 @@ function hideBar() {
  * not focused.
  */
 function onHover(p) {
-  const overBar = !!p && !barEl.hidden && within(p, barRect());
+  const overBar = !!p && !barEl.hidden && within(p, barPlace().rect);
   if (p && !state.drag && !state.composing && (overBar || within(p, petRect()))) showBar();
   else leaveBar();
   for (const b of barButtons) {
@@ -411,11 +463,16 @@ function onHover(p) {
   }
 }
 
-// The compose panel opens where the pill is, or above the pet when there is no room below.
+// The compose panel opens where the pill is, or above the pet when there is no room
+// below. A pill above the pet sends the window's bottom as `bottom`, where there is no
+// room, and the panel's bottom goes where the pill's bottom is.
 barEl.addEventListener("click", (e) => {
   const action = e.target.closest("button")?.dataset.action;
   if (action !== "write" && action !== "speak") return;
-  const place = { top: petRect().y, bottom: barRect().top };
+  const b = barPlace();
+  const place = b.above
+    ? { top: b.top + barEl.offsetHeight + COMPOSE_GAP_PX, bottom: window.innerHeight }
+    : { top: petRect().y, bottom: b.top };
   invoke("open_compose", { dictate: action === "speak", place }).catch(() => {});
 });
 
@@ -503,6 +560,11 @@ async function init() {
     state.hidden = !e.payload;
     onVisibility();
   });
+  // The work area moved relative to the window: the pill finds its place again.
+  await listen("edges", (e) => {
+    state.edges = e.payload || null;
+    layout();
+  });
   document.addEventListener("visibilitychange", onVisibility);
   reducedQuery.addEventListener("change", restart);
   window.addEventListener("resize", layout);
@@ -510,6 +572,7 @@ async function init() {
   await loadPet();
   const s = await invoke("get_state");
   state.systemReduced = !!s.reducedMotion;
+  state.edges = s.edges || null;
   state.hidden = s.visible === false;
   applyState(s.pet);
   onVisibility();

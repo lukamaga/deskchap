@@ -93,6 +93,22 @@ impl Outbox {
         m
     }
 
+    /// True when a message waits for the session's mod.
+    pub fn pending(&self, session: &str) -> bool {
+        self.queues.get(session).is_some_and(|q| !q.is_empty())
+    }
+
+    /// Takes message `id` back when the session's mod has not fetched it yet.
+    /// True when it was still there.
+    pub fn take_back(&mut self, session: &str, id: &str) -> bool {
+        let Some(q) = self.queues.get_mut(session) else { return false };
+        let before = q.len();
+        q.retain(|m| m.id != id);
+        let taken = q.len() < before;
+        self.queues.retain(|_, q| !q.is_empty());
+        taken
+    }
+
     /// Returns and removes the session's queued messages and records the poll.
     #[cfg(test)]
     pub fn poll(&mut self, session: &str, now: i64) -> Vec<Message> {
@@ -288,6 +304,21 @@ mod tests {
         assert!(o.poll("s1", 1200).is_empty(), "a poll removes what it returned");
         assert_eq!(o.poll("s2", 1300).len(), 1);
         assert!(o.poll("unknown", 1400).is_empty());
+    }
+
+    #[test]
+    fn pending_and_take_back() {
+        let mut o = Outbox::default();
+        assert!(!o.pending("s"));
+        let a = o.push("s", "one".into(), 1000);
+        let b = o.push("s", "two".into(), 1001);
+        assert!(o.pending("s") && !o.pending("t"));
+        assert!(o.take_back("s", &a.id));
+        assert!(!o.take_back("s", &a.id), "once");
+        assert!(!o.take_back("t", &b.id), "per session");
+        assert_eq!(o.poll("s", 1100), vec![b.clone()]);
+        assert!(!o.take_back("s", &b.id), "the mod has it");
+        assert!(!o.pending("s"));
     }
 
     #[test]

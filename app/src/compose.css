@@ -1,5 +1,5 @@
 /* The compose window: a dark pill in the hover pill's place, with the target chip,
-   the text field, Dictate and Send. The window is the panel's size plus 8 px
+   the text field, Add to queue, Dictate and Send, and the session's queue under it. The window is the panel's size plus 8 px
    around it for the shadow (MARGIN in compose.rs); compose.js asks Rust to resize
    it whenever the panel's height changes. */
 :root {
@@ -8,6 +8,7 @@
   --border: rgba(255, 255, 255, 0.08);
   --text: rgba(255, 255, 255, 0.92);
   --muted: rgba(255, 255, 255, 0.5);
+  --faint: rgba(255, 255, 255, 0.32);
   --hover: rgba(255, 255, 255, 0.1);
   --accent: #e07a5f;
   --error: #ff9b85;
@@ -201,13 +202,23 @@ button svg {
   --dot: var(--busy);
 }
 
-#mic {
+#mic,
+#queue-add {
   color: var(--muted);
 }
 
-#mic:hover {
+#mic:hover,
+#queue-add:hover:not(:disabled) {
   background: var(--hover);
   color: var(--text);
+}
+
+#queue-add:disabled {
+  opacity: 0.35;
+}
+
+#queue-add[hidden] {
+  display: none;
 }
 
 #send {
@@ -315,8 +326,209 @@ body.above #list {
   font-size: 12px;
 }
 
+/* The queue: what goes to the session next, one task after another. It takes
+   the target list's place, and hides while that list is open. */
+#queue {
+  margin: 7px -7px -7px;
+  padding: 2px 4px 4px;
+  border-top: 1px solid var(--border);
+}
+
+body.above #queue {
+  order: -1;
+  margin: -7px -7px 7px;
+  padding: 4px 4px 2px;
+  border-top: 0;
+  border-bottom: 1px solid var(--border);
+}
+
+#queue[hidden],
+#list:not([hidden]) ~ #queue {
+  display: none;
+}
+
+#queue .head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 30px;
+  padding: 0 3px 0 10px;
+}
+
+#queue .title {
+  flex: none;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+#queue.paused .title {
+  color: var(--waiting);
+}
+
+#queue .state {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 12px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+/* Small text buttons in the queue's head. */
+.pill {
+  width: auto;
+  height: 24px;
+  padding: 0 10px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.1);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.pill:hover {
+  background: rgba(255, 255, 255, 0.18);
+}
+
+.pill.ghost {
+  background: transparent;
+  color: var(--muted);
+}
+
+.pill.ghost:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.pill[hidden] {
+  display: none;
+}
+
+#tasks {
+  max-height: 150px;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.task {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 30px;
+  padding: 0 3px 0 10px;
+  border-radius: 10px;
+}
+
+.task:hover {
+  background: rgba(255, 255, 255, 0.05);
+}
+
+.task.new {
+  animation: task-in 180ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+@keyframes task-in {
+  from {
+    opacity: 0;
+    transform: translateY(-3px);
+  }
+}
+
+/* The task's number in a hairline ring, or a spinner for the one on its way. */
+.task .mark {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.16);
+  color: var(--muted);
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+
+.task.current .mark {
+  box-shadow: none;
+}
+
+.task .text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--muted);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.task.current .text {
+  color: var(--text);
+}
+
+.spin {
+  width: 16px;
+  height: 16px;
+  animation: spin 900ms linear infinite;
+}
+
+.spin circle {
+  fill: none;
+  stroke-width: 2;
+}
+
+.spin .track {
+  stroke: rgba(110, 168, 254, 0.2);
+}
+
+.spin .arc {
+  stroke: var(--busy);
+  stroke-dasharray: 11 27;
+  stroke-linecap: round;
+}
+
+/* On its way to the session: slower and dimmer until its prompt arrives. */
+.task.sending .spin {
+  opacity: 0.6;
+  animation-duration: 1600ms;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.task .remove {
+  width: 24px;
+  height: 24px;
+  color: var(--faint);
+}
+
+.task .remove:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.task .remove svg {
+  width: 14px;
+  height: 14px;
+  stroke-width: 1.6;
+}
+
 @media (prefers-reduced-motion: reduce) {
-  #panel {
+  #panel,
+  .task.new {
+    animation: none;
+  }
+
+  .spin {
     animation: none;
   }
 }

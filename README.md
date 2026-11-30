@@ -57,6 +57,7 @@ Six pets ship with Deskchap, all drawn for this project: Chap (the default), Tam
 | | |
 |---|---|
 | **Write or speak** | Hover the pet for a pencil and a waveform. Type or dictate, and the text goes to the session you pick as your own prompt. Dictation is the system's own and free. |
+| **Task queue** | Line up several tasks for one session with ⌘Enter (Ctrl+Enter on Windows). The pet sends the next one as soon as Claude finishes the last, shows `Queue 2/4 · my-app`, and pauses when a task fails, Claude needs you or you type a prompt yourself. With Auto-continue on, a server error does not stop it, so a long list can run while you are away. |
 | **New session, sent for you** | Pick **New session** and the pet opens a new Claude session and sends the task there itself. Claude can then use its own tools, such as the terminal, computer use or a Gmail connector. It still asks before it sends mail or acts for you. |
 | **Quick commands** | `open Telegram`, `atidaryk Spotify`, or the same in Russian, opens the app or site at once, with no model and no tokens. Nicknames and case endings work. Anything else goes to Claude. |
 
@@ -83,7 +84,7 @@ Six pets ship with Deskchap, all drawn for this project: Chap (the default), Tam
 | **Six pets and your own** | Chap, Tama, Pip, Puff, Byte and Smoky are built in. Add your own, including pets made with Create pet in Codex. Version 2 pets follow the cursor with their eyes. |
 | **Stays out of the way** | Transparent, always on top, not in the Dock or taskbar, never takes focus. Drag it anywhere; it remembers the spot. By default it shows only while Claude runs. |
 | **Light** | About 1 percent of one CPU core and about 70 MB of memory while it idles. |
-| **Acts only when you ask** | The hooks are async, so Claude Code never waits for the pet. The pet cannot approve a tool. It sends text only when you write to it, or when you turned on auto-continue or Second opinion Auto. |
+| **Acts only when you ask** | The hooks are async, so Claude Code never waits for the pet. The pet cannot approve a tool. It sends text only when you write to it, now or through your task queue, or when you turned on auto-continue or Second opinion Auto. |
 | **Local only** | The app listens on `127.0.0.1`, takes events only with its token and refuses requests from web pages. The hooks send a few fields, never your prompts. No telemetry, no accounts. |
 | **Installs itself** | On the first session start the plugin downloads the app for your system from GitHub Releases, checks its SHA-256 and starts it. |
 
@@ -192,9 +193,9 @@ Hover the pet and a small dark pill shows under it:
 | **Write** (pencil) | Opens the compose panel right under the pet, where the pill was. |
 | **Speak** (waveform) | Opens it and starts the system dictation: Dictation on macOS, voice typing (Win+H) on Windows. |
 
-The menu is on a right-click on the pet and on the tray icon.
+The menu is on a right-click on the pet and on the tray icon. Near the bottom of the screen the pill shows above the pet (and above its bubble), and near the left or right edge it slides inward, so you can always reach it. You can still drag the pet anywhere.
 
-The compose panel is one line that grows to four. The round chip on its left shows the target session's first letter and a status dot; click it to pick another session or **New session**. The default is the session a click would open. Enter sends, Shift+Enter adds a line, Escape closes, and the waveform button starts dictation again. On macOS the keyboard goes back to the app you were in when the panel closes. The text arrives as your own prompt and runs when the session is idle.
+The compose panel is one line that grows to four. The round chip on its left shows the target session's first letter and a status dot; click it to pick another session or **New session**. The default is the session a click would open. Enter sends, ⌘Enter (Ctrl+Enter on Windows) adds the text to the [task queue](#task-queue), Shift+Enter adds a line, Escape closes, and the waveform button starts dictation again. On macOS the keyboard goes back to the app you were in when the panel closes. The text arrives as your own prompt and runs when the session is idle.
 
 | Target | How the text gets there |
 |---|---|
@@ -203,6 +204,18 @@ The compose panel is one line that grows to four. The round chip on its left sho
 | **New session** | The pet opens a new Code session in the Claude desktop app, in the folder of the top session, and sends the text there itself through the new session's hooks module (`Starting a new session`, then `Sent`). The Claude app may ask you to confirm the folder. With an older Claude Code the text is filled in for you to send; without the desktop app, or when nothing picks it up within 90 seconds, it goes to the clipboard (`Copied`). |
 
 Dictation is part of the system and free. On macOS, if Dictation is off, macOS offers to turn it on; the switch is in **System Settings** > **Keyboard** > **Dictation**.
+
+### Task queue
+
+Line up work for one session and walk away. Write or dictate a task and press **⌘Enter** (Ctrl+Enter on Windows), or click the list button next to the waveform. The task joins that session's queue, the field clears, and you can add the next one. A queue holds up to 20 tasks.
+
+| | |
+|---|---|
+| **When the next task goes** | When the session is idle: at once if it already is, else after Claude finishes the turn it is on. After each task ends, the pet waits 2 seconds and sends the next one as your own prompt. With Second opinion on Auto, it first waits for the review and for the fix of its findings; in Ask mode it does not wait for your answer. |
+| **What you see** | The bubble shows `Queue 2/4 · my-app` while the queue runs, and `3 queued · my-app` before the first task goes. Only the last task ends with `Done`. In the compose panel the queue shows under the text field: the running task with a spinner, the rest with their numbers. Remove one with ×, or all of them with **Clear**. |
+| **When it pauses** | A task fails, Claude asks for a permission or an answer, you send a prompt of your own, a task does not start within a minute, or a task ends without finishing (you pressed Escape). A server error does not pause it when Auto-continue is on: the queue goes on once Claude has continued. The rest of the queue stays: **Resume** in the panel, or adding a task, starts it again. Meanwhile the bubble says `Queue paused · my-app`. |
+
+The queue works in Claude Code sessions whose hooks module runs (Claude Code 2.1.287 or later, as in the Claude desktop app), not in Codex sessions, Ask Codex or New session. It lives in the app's memory: quitting the app forgets it.
 
 ### Quick commands
 
@@ -252,7 +265,7 @@ The pet shows one state for all sessions. The first row that applies wins:
 | | State | When | Bubble |
 |:---:|---|---|---|
 | <img src="docs/media/chap-waiting.gif" width="64" alt="Chap waiting, its black antenna ear bent towards a question mark"> | **Waiting** | a session asks for a permission, a choice or an answer | `Needs you · my-app` |
-| <img src="docs/media/chap-running.gif" width="64" alt="Chap working: it types on a little keyboard under its terminal, glances up at it and thinks with a mitt on its chin"> | **Working** | a session is working | none |
+| <img src="docs/media/chap-running.gif" width="64" alt="Chap working: it types on a little keyboard under its terminal, glances up at it and thinks with a mitt on its chin"> | **Working** | a session is working | none, or the [task queue](#task-queue)'s `Queue 2/4 · my-app` |
 | <img src="docs/media/chap-failed.gif" width="64" alt="Chap after a failure: a spark, its ears drop, its heart goes dark and smoke rises"> | **Failed** | a turn ended with an error, and you have not opened that session since | `Failed · api` |
 | <img src="docs/media/chap-review.gif" width="64" alt="Chap reviewing line by line, then smiling with a sparkle"> | **Done** | a turn finished, and you have not opened that session since | `Done · my-app` |
 | <img src="docs/media/chap-idle.gif" width="64" alt="Chap idle, blinking, its heart beating"> | **Idle** | nothing to report | none |
@@ -323,7 +336,7 @@ Only the change of the task is reviewed, never the conversation. Deskchap takes 
 - **A few fields, no prompts.** Claude Code gives each hook the full event, with your prompt or the tool input. `emit.sh` posts only the event name, the session id, the folder, the notification type and, for a stop failure, the kind of error such as `rate_limit`. The rest never leaves the script. The hooks module adds only when the session last did something, whether a tool runs and when a used-up limit resets. The app keeps these values in memory only.
 - **Loopback only.** The app listens on `127.0.0.1:47823`. It refuses any request with an `Origin` header, so web pages cannot talk to it, and any `Host` other than `127.0.0.1`, `localhost` or `[::1]`, which blocks DNS rebinding. A request without `Host` is accepted, since browsers always send one. Bodies over 64 KiB and headers over 8 KiB are refused before they are read, a client that sends nothing is cut off after 5 seconds, and idle clients cannot lock out a real request.
 - **A token for the hooks.** At every start the app writes a new random token to `~/.deskchap/hook-header`, readable only by you: file mode 0600 on macOS, your user profile folder on Windows. `/hook`, `/config`, `/state` and `/outbox` answer 401 without it; only `/health` is open. If the app cannot write the token, only `/health` answers at all. The scripts hand the file to `curl`, so the token never shows in the process list. Other users on the machine cannot read your sessions, your compose text or send events.
-- **The pet cannot act on its own.** The hooks are async: Claude Code does not wait for them and does not read their output, so nothing can approve a tool. Text reaches a session only from the compose window, as "Continue where you stopped." after a server error, when you click or turn on auto-continue, or as a review's findings, marked as untrusted notes, when you click Send or turn on Auto. The hooks module submits it only from a reply that carries a second secret, `~/.deskchap/outbox-key`, which it reads from the file and never sends. Another program on the port cannot add text to a session.
+- **The pet cannot act on its own.** The hooks are async: Claude Code does not wait for them and does not read their output, so nothing can approve a tool. Text reaches a session only from the compose window (sent at once or from your task queue), as "Continue where you stopped." after a server error, when you click or turn on auto-continue, or as a review's findings, marked as untrusted notes, when you click Send or turn on Auto. The hooks module submits it only from a reply that carries a second secret, `~/.deskchap/outbox-key`, which it reads from the file and never sends. Another program on the port cannot add text to a session.
 - **Minimal reading.** The app reads `~/.claude/sessions/*.json` (or `$CLAUDE_CONFIG_DIR/sessions`) and never the `*.key` files next to them. On macOS it counts only sessions whose process runs as you. It writes its own `settings.json`, the token and outbox key files and the webview's cache, with Launch at login a LaunchAgent (macOS) or a Run registry value (Windows), with Watch Codex sessions `~/.deskchap/codex-hook.sh` (`codex-hook.ps1` on Windows) and its hooks in `~/.codex/hooks.json`, and with Second opinion `~/.deskchap/reviews.json` (hashes of reviewed diffs and today's count) and git objects for the snapshots in the folder's own repository.
 - **No telemetry.** No analytics, no accounts, no update checks.
 - **Checked downloads.** The plugin checks the app against `SHA256SUMS` from the same release. That catches a broken download; it does not prove who published the release.
@@ -340,7 +353,7 @@ To report a vulnerability, see [SECURITY.md](SECURITY.md).
 
    ```sh
    curl http://127.0.0.1:47823/health
-   # {"name":"deskchap","version":"1.0.1"}
+   # {"name":"deskchap","version":"1.1.0"}
    ```
 
    No answer: start a new Claude Code session, or start Deskchap by hand.
@@ -423,7 +436,7 @@ plugin/                           the Claude Code plugin
   scripts/start.sh                starts, downloads and configures the app
 app/                              the desktop app (Tauri 2)
   src/                            the pet, compose, review and size windows: plain HTML, CSS and JS
-  src-tauri/src/                  Rust: server, sessions, pets, settings, window, menu, click routing, compose, second opinion
+  src-tauri/src/                  Rust: server, sessions, pets, settings, window, menu, click routing, compose, task queue, second opinion
 pets/                             the six shipped pets (chap is the default), bundled with the app and built into it
 assets/brand/                     Tama's brand art: icon, tray icons, tama.svg, palette
 tools/make_chap.py                draws Chap and its previews; make_tama.py and the others draw the other pets
@@ -432,6 +445,7 @@ tools/make_banner.py              draws docs/media/banner.svg
 tools/make_demo.py                makes docs/media/demo.gif from the real atlas
 tests/plugin/                     hook script tests with a stub app and fake system tools
 tests/app/smoke.py                starts a built app and checks it end to end
+tests/app/pill.test.mjs           where the hover pill goes near the screen edges
 docs/                             architecture, pet format, media
 .github/workflows/                CI and release builds
 ```
@@ -461,9 +475,10 @@ python3 tools/make_icon.py          # rebuild the app icons and the menu bar ico
 python3 tools/make_banner.py        # rebuild docs/media/banner.svg (Pillow)
 python3 tools/make_demo.py          # rebuild docs/media/demo.gif (Pillow)
 python3 tests/app/smoke.py app/src-tauri/target/debug/Deskchap   # after: cd app && npx tauri build --debug --no-bundle
+node --test tests/app/pill.test.mjs # the hover pill near the screen edges
 ```
 
-[app/README.md](app/README.md) has a smoke test against a built app on a spare port. CI runs the format check, clippy and the unit tests on macOS and Windows, then starts the real app there with `tests/app/smoke.py` (health, token, a fake session, hook events, settings and, on macOS, a second opinion by a fake Codex in a temporary git repository), the plugin tests on macOS and Linux, `claude plugin validate`, and a check that fails on an em or en dash in any text file.
+[app/README.md](app/README.md) has a smoke test against a built app on a spare port. CI runs the format check, clippy, the unit tests and the hover pill test on macOS and Windows, then starts the real app there with `tests/app/smoke.py` (health, token, a fake session, hook events, settings and, on macOS, a second opinion by a fake Codex in a temporary git repository), the plugin tests on macOS and Linux, `claude plugin validate`, and a check that fails on an em or en dash in any text file.
 
 To report a bug or propose a change, see [CONTRIBUTING.md](CONTRIBUTING.md).
 
@@ -475,6 +490,7 @@ To report a bug or propose a change, see [CONTRIBUTING.md](CONTRIBUTING.md).
 - **The desktop app link may change.** `claude://code/continue` is not documented by Anthropic. A Claude update may change or remove it, and then a click may open Claude without the session.
 - **Not notarized.** The macOS builds are signed ad hoc and not notarized, and the Windows builds are not signed. A copy you download in a browser shows a Gatekeeper or SmartScreen warning; [Install the app by hand](#install-the-app-by-hand) shows how to open it.
 - **Displays of different scale.** With such a setup, the pet can come back on another display after a restart.
+- **The task queue lives in memory.** Quitting or restarting the app forgets queued tasks that have not gone yet.
 - **Sent is not a receipt.** `Sent` means the session's hooks module took the text. Deskchap does not see whether Claude Code then ran it.
 
 ## Roadmap

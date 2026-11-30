@@ -5,6 +5,9 @@ use std::time::{Duration, Instant};
 
 /// Room above the pet for the bubble, in logical pixels.
 pub const BUBBLE_SPACE: f64 = 40.0;
+/// Room above the bubble for the hover pill (36 high), which goes there when
+/// it has no room under the pet at the bottom of the screen.
+pub const PILL_ABOVE_SPACE: f64 = 36.0;
 /// Room under the pet for the hover pill (36 high), its gap and its shadow, in logical pixels.
 pub const BAR_SPACE: f64 = 52.0;
 /// The window is at least this wide so the bubble text fits.
@@ -22,13 +25,35 @@ pub fn pet_height(size: u32) -> f64 {
 
 /// Logical window size for a pet width.
 pub fn window_size(size: u32) -> (f64, f64) {
-    ((size as f64).max(MIN_WIDTH), BUBBLE_SPACE + pet_height(size) + BAR_SPACE)
+    ((size as f64).max(MIN_WIDTH), PILL_ABOVE_SPACE + BUBBLE_SPACE + pet_height(size) + BAR_SPACE)
 }
 
 /// Offset from the window's top-left corner to the pet centre, logical pixels.
 /// The pet sits between the bubble space and the bar space, centred.
 pub fn center_offset(size: u32) -> (f64, f64) {
-    (window_size(size).0 / 2.0, BUBBLE_SPACE + pet_height(size) / 2.0)
+    (window_size(size).0 / 2.0, PILL_ABOVE_SPACE + BUBBLE_SPACE + pet_height(size) / 2.0)
+}
+
+/// The work area of the pet's display as seen from the pet window, in logical
+/// pixels from the window's top-left corner, so the hover pill can stay inside it.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+pub struct Edges {
+    pub left: f64,
+    pub top: f64,
+    pub right: f64,
+    pub bottom: f64,
+}
+
+/// The `Edges` of `work` (physical pixels) for a window whose top-left corner
+/// is at `window` (physical pixels) with scale factor `scale`.
+pub fn edges(window: (f64, f64), scale: f64, work: Rect) -> Edges {
+    let at = |v: f64| (v * 100.0).round() / 100.0;
+    Edges {
+        left: at((work.x - window.0) / scale),
+        top: at((work.y - window.1) / scale),
+        right: at((work.x + work.w - window.0) / scale),
+        bottom: at((work.y + work.h - window.1) / scale),
+    }
 }
 
 /// A rectangle. Hit rects are logical and window-relative, monitor rects physical.
@@ -152,11 +177,26 @@ mod tests {
 
     #[test]
     fn sizes() {
-        assert_eq!(window_size(120), (220.0, 222.0));
-        assert_eq!(window_size(240), (240.0, 352.0));
-        assert_eq!(center_offset(120), (110.0, 105.0));
-        assert_eq!(center_offset(240), (120.0, 170.0));
+        assert_eq!(window_size(120), (220.0, 258.0));
+        assert_eq!(window_size(240), (240.0, 388.0));
+        assert_eq!(center_offset(120), (110.0, 141.0));
+        assert_eq!(center_offset(240), (120.0, 206.0));
         assert_eq!(pet_height(96), 104.0);
+    }
+
+    #[test]
+    fn work_area_edges() {
+        let work = Rect { x: 0.0, y: 50.0, w: 2880.0, h: 1700.0 };
+        // A window near the bottom right of a 2x display, partly off the work area.
+        let e = edges((2700.0, 1500.0), 2.0, work);
+        assert_eq!(e, Edges { left: -1350.0, top: -725.0, right: 90.0, bottom: 125.0 });
+        // A display to the left, at 1x.
+        let side = Rect { x: -1920.0, y: 0.0, w: 1920.0, h: 1040.0 };
+        assert_eq!(
+            edges((-100.0, 900.0), 1.0, side),
+            Edges { left: -1820.0, top: -900.0, right: 100.0, bottom: 140.0 }
+        );
+        assert_eq!(edges((0.0, 0.0), 3.0, Rect { x: 0.0, y: 0.0, w: 100.0, h: 100.0 }).right, 33.33);
     }
 
     #[test]

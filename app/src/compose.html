@@ -17,6 +17,9 @@
           <span class="dot" aria-hidden="true"></span>
         </button>
         <textarea id="text" rows="1" maxlength="20000" placeholder="Message Claude" aria-label="Message"></textarea>
+        <button type="button" id="queue-add" aria-label="Add to queue" title="Add to queue" hidden>
+          <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 6h10M4 10h10M4 14h5M15 12.25v5M12.5 14.75h5" /></svg>
+        </button>
         <button type="button" id="mic" aria-label="Dictate" title="Dictate">
           <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4.5 8.25v3.5M8.17 4.5v11M11.83 6.25v7.5M15.5 8.5v3" /></svg>
         </button>
@@ -26,6 +29,15 @@
       </div>
       <output id="note" for="text" hidden></output>
       <div id="list" role="listbox" aria-label="Send to" hidden></div>
+      <section id="queue" aria-label="Queue" hidden>
+        <div class="head">
+          <span class="title">Queue</span>
+          <span class="state" aria-live="polite"></span>
+          <button type="button" class="pill" id="resume" hidden>Resume</button>
+          <button type="button" class="pill ghost" id="clear">Clear</button>
+        </div>
+        <ol id="tasks"></ol>
+      </section>
     </form>
   </body>
 </html>

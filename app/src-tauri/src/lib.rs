@@ -20,6 +20,7 @@ mod opinion;
 mod outbox;
 mod pets;
 mod proc;
+mod queue;
 mod quick;
 mod review;
 mod reviewer;
@@ -80,6 +81,12 @@ struct Core {
     note: Option<(String, i64)>,
     /// Diffs already reviewed and today's count (`~/.deskchap/reviews.json`).
     reviews: review::Store,
+    /// Task queues from the compose window, per session.
+    queues: queue::Queues,
+    /// The work area as the pet window sees it, last sent to the page.
+    edges: Option<geometry::Edges>,
+    /// The queues' version the compose window last heard of.
+    queue_seen: u64,
 }
 
 impl Core {
@@ -90,6 +97,55 @@ impl Core {
         if let Some(s) = self.sessions.get_mut(id) {
             s.review.own_at = Some(now);
         }
+    }
+
+    /// Shows `text` in the bubble for a moment, like `compose::show_note`, from
+    /// code that holds the lock. The next refresh after it ends takes it away.
+    fn note(&mut self, text: String, now: i64) {
+        self.note = Some((text, now + compose::NOTE_MS));
+    }
+
+    /// A hook event for a Claude session with a queue: your own prompt pauses
+    /// it, a `Stop` lets the next task go. `own` says the prompt is one the app
+    /// queued itself, checked before the event was applied.
+    fn queue_hook(&mut self, id: &str, event: &str, own: bool, now: i64) {
+        match event {
+            "UserPromptSubmit" => {
+                if self.queues.on_prompt(id, own, now).is_some() {
+                    let label = self.sessions.get(id).map(|s| s.label()).unwrap_or_default();
+                    self.note(format!("{} \u{b7} {label}", texts::get().queue_paused), now);
+                }
+            }
+            // The queue goes on and its bubble says so: no Done in between.
+            "Stop" if self.queues.on_stop(id, now) => {
+                if let Some(s) = self.sessions.get_mut(id) {
+                    s.done_at = None;
+                }
+            }
+            "SessionEnd" => self.queues.forget(id),
+            _ => {}
+        }
+    }
+
+    /// The bubble of the first queue in click order, when the pet is busy or
+    /// idle: a queue that goes on first, then, when `paused_too`, a paused one.
+    fn queue_bubble(&self, paused_too: bool) -> Option<String> {
+        use queue::Progress;
+        let t = texts::get();
+        let ranked = self.sessions.ranked();
+        let find = |paused: bool| {
+            ranked.iter().find_map(|s| {
+                let p = self.queues.progress(&s.session_id)?;
+                ((p == Progress::Paused) == paused).then(|| (p, s.label()))
+            })
+        };
+        let (p, label) = find(false).or_else(|| find(true).filter(|_| paused_too))?;
+        let head = match p {
+            Progress::Task { n, total } => format!("{} {n}/{total}", t.queue),
+            Progress::Queued(n) => format!("{n} {}", t.queued),
+            Progress::Paused => t.queue_paused.to_string(),
+        };
+        Some(format!("{head} \u{b7} {label}"))
     }
 
     fn menu_model(&self) -> menu::MenuModel {
@@ -170,7 +226,7 @@ fn core(app: &AppHandle) -> Shared {
 /// and the tray, and applies the visibility rule.
 fn refresh(app: &AppHandle) {
     let shared = core(app);
-    let (state_changed, tray_changed, wave) = {
+    let (state_changed, tray_changed, wave, queue_changed) = {
         let mut guard = shared.lock();
         let c = &mut *guard;
         let now = now_ms();
@@ -186,6 +242,17 @@ fn refresh(app: &AppHandle) {
                 watchdog::Event::Continue(id) => c.queue_own(&id, t.continue_prompt.to_string(), now),
             }
         }
+        // The task queues, after the watchdog: a continue prompt it just queued holds them.
+        let auto_continue = c.settings.watchdog.auto_continue;
+        let sessions = &c.sessions;
+        let look = |id: &str| sessions.get(id).and_then(|s| queue::look(s, auto_continue, now));
+        for (id, why) in c.queues.tick(now, &mut c.outbox, look) {
+            // Waiting and failed have bubbles of their own.
+            if !why.shown_anyway() {
+                let label = c.sessions.get(&id).map(|s| s.label()).unwrap_or_default();
+                c.note(format!("{} \u{b7} {label}", t.queue_paused), now);
+            }
+        }
         let mut st = c.sessions.aggregate(t, now);
         if c.note.as_ref().is_some_and(|(_, until)| now >= *until) {
             c.note = None;
@@ -196,6 +263,9 @@ fn refresh(app: &AppHandle) {
         // While Codex answers a question from the compose window.
         if let (None, Some(label)) = (&st.bubble, opinion::asking()) {
             st.bubble = Some(format!("{} \u{b7} {label}", t.asking_codex));
+        }
+        if st.bubble.is_none() && matches!(st.state, "running" | "idle") {
+            st.bubble = c.queue_bubble(st.state == "idle");
         }
         if st.state != c.pet_state.state {
             // "Hide for now" lasts until the next state change.
@@ -208,8 +278,13 @@ fn refresh(app: &AppHandle) {
         if tray_changed {
             c.tray_model = model;
         }
-        (state_changed, tray_changed, wave)
+        let queue_changed = c.queues.version() != c.queue_seen;
+        c.queue_seen = c.queues.version();
+        (state_changed, tray_changed, wave, queue_changed)
     };
+    if queue_changed {
+        let _ = app.emit_to(compose::WINDOW, "queue-changed", ());
+    }
     // The waiting reminder.
     if wave {
         let _ = app.emit("oneshot", sessions::OneShot::Waving.row());
@@ -705,6 +780,9 @@ fn cursor_loop(app: AppHandle, w: WebviewWindow) {
     // Window position and scale, and when they were read. Read again after the
     // window moved or changed scale, and every 2 s.
     let mut geom: Option<(PhysicalPosition<i32>, f64, Instant)> = None;
+    // Where the work-area edges were last worked out for, so the hover pill
+    // stays on screen. Not during a drag: the pill is hidden then.
+    let mut edges_at: Option<(PhysicalPosition<i32>, f64)> = None;
     let mut wait = cursor::SLOW;
     loop {
         std::thread::sleep(wait);
@@ -722,10 +800,13 @@ fn cursor_loop(app: AppHandle, w: WebviewWindow) {
         if drag_ended {
             let _ = app.emit("drag-end", ());
             save_position(&app);
+            // Where it was dropped: read the position again now.
+            geom = None;
         }
         if !visible {
             ignoring = None;
             geom = None;
+            edges_at = None;
             if last_hover.take().is_some() {
                 let _ = app.emit_to(PET_WINDOW, "hover", Value::Null);
             }
@@ -736,6 +817,18 @@ fn cursor_loop(app: AppHandle, w: WebviewWindow) {
             geom = Some((pos, sf, now));
         }
         let Some((pos, sf, _)) = geom else { continue };
+        if !dragging && edges_at != Some((pos, sf)) {
+            edges_at = Some((pos, sf));
+            if let Ok(Some(m)) = w.current_monitor() {
+                let (wp, ws) = (m.work_area().position, m.work_area().size);
+                let work = Rect { x: wp.x as f64, y: wp.y as f64, w: ws.width as f64, h: ws.height as f64 };
+                let e = geometry::edges((pos.x as f64, pos.y as f64), sf, work);
+                let changed = core(&app).lock().edges.replace(e) != Some(e);
+                if changed {
+                    let _ = app.emit_to(PET_WINDOW, "edges", e);
+                }
+            }
+        }
         let Some((cx, cy)) = cursor::logical(&app, sf) else { continue };
         // Window-relative logical pixels, like the hit rects.
         let x = cx - pos.x as f64 / sf;
@@ -772,10 +865,19 @@ impl server::Backend for HttpBackend {
     fn hook(&self, event: Value) {
         let shot = {
             let shared = core(&self.0);
-            let mut c = shared.lock();
+            let mut guard = shared.lock();
+            let c = &mut *guard;
             let now = now_ms();
+            // Before the event is applied, which forgets that the app queued a prompt.
+            let queued = queue::claude_session(&event).map(|id| {
+                let own = c.sessions.get(id).is_some_and(|s| queue::own_prompt_due(s, now));
+                (id.to_string(), own)
+            });
             let shot = c.sessions.apply_hook(&event, now);
-            opinion::on_hook(&mut c, &event, now);
+            opinion::on_hook(c, &event, now);
+            if let (Some((id, own)), Some(name)) = (queued, event["hook_event_name"].as_str()) {
+                c.queue_hook(&id, name, own, now);
+            }
             shot
         };
         if let Some(shot) = shot {
@@ -834,7 +936,7 @@ async fn get_pet(app: AppHandle) -> Result<Value, String> {
 fn get_state(app: AppHandle) -> Value {
     let shared = core(&app);
     let c = shared.lock();
-    json!({"pet": c.pet_state, "reducedMotion": c.reduced_motion, "visible": c.visible})
+    json!({"pet": c.pet_state, "reducedMotion": c.reduced_motion, "visible": c.visible, "edges": c.edges})
 }
 
 #[tauri::command]
@@ -943,6 +1045,9 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         outbox: Default::default(),
         note: None,
         reviews,
+        queues: Default::default(),
+        queue_seen: 0,
+        edges: None,
     }))));
     opinion::start(&handle);
     rescan_pets(&handle);
@@ -1039,6 +1144,11 @@ pub fn run() {
             compose::compose_targets,
             compose::compose_send,
             compose::start_dictation,
+            compose::compose_queue,
+            compose::queue_add,
+            compose::queue_remove,
+            compose::queue_resume,
+            compose::queue_clear,
             opinion::review_get,
             opinion::review_fit,
             opinion::review_send,

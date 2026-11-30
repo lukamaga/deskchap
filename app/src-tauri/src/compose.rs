@@ -1,13 +1,14 @@
 //! The compose window: write or dictate a prompt for a session. Delivery goes
 //! through the session's mod (the outbox), else the clipboard, or a
 //! `claude://code/new` link for a new session. The text can also go to Codex
-//! as a question ("Ask Codex", see `opinion.rs`). The review window is placed
-//! the same way as this panel.
+//! as a question ("Ask Codex", see `opinion.rs`), or into the session's task
+//! queue (`queue.rs`). The review window is placed the same way as this panel.
 
-use crate::geometry::{self, Rect, BAR_SPACE};
+use crate::geometry::{self, Rect, BAR_SPACE, PILL_ABOVE_SPACE};
 use crate::{core, dictation, focus, now_ms, opinion, outbox, quick, refresh, reviewer, sessions, texts, PET_WINDOW};
 use serde::Deserialize;
 use serde_json::{json, Value};
+use sessions::Agent;
 use std::sync::{Mutex, MutexGuard};
 use std::time::Duration;
 use tauri::{
@@ -15,7 +16,7 @@ use tauri::{
     WebviewWindowBuilder, WindowEvent,
 };
 
-const WINDOW: &str = "compose";
+pub(crate) const WINDOW: &str = "compose";
 /// The target id for a new session.
 const NEW_TARGET: &str = "new";
 /// The target id for a question to Codex.
@@ -35,7 +36,7 @@ const MARGIN: f64 = 8.0;
 /// Gap between the pet and the panel when the panel is above the pet.
 const GAP: f64 = 6.0;
 /// How long the "Sent" and "Copied" bubbles stay.
-const NOTE_MS: i64 = 3000;
+pub(crate) const NOTE_MS: i64 = 3000;
 
 /// Where the panel goes, from the pet window: logical pixels from its top.
 /// `bottom` is the top of the hover pill, `top` the top of the pet.
@@ -87,8 +88,9 @@ pub(crate) fn placement(app: &AppHandle, at: Option<Anchor>, panel: Panel) -> Op
     let window_h = size.height as f64 / sf;
     let at = at
         .filter(|a| a.top.is_finite() && a.bottom.is_finite())
-        // Without an anchor (the review window): above the bubble, where the pill is.
-        .unwrap_or(Anchor { top: 0.0, bottom: window_h - BAR_SPACE + 6.0 });
+        // Without an anchor (the review window): under the pet where the pill is,
+        // or above the bubble.
+        .unwrap_or(Anchor { top: PILL_ABOVE_SPACE, bottom: window_h - BAR_SPACE + 6.0 });
     let (top, bottom) = (at.top.clamp(0.0, window_h), at.bottom.clamp(0.0, window_h));
     let width = (panel.width + 2.0 * MARGIN).min(work.w / scale);
     let (x, edge, above) = geometry::compose_place(
@@ -231,7 +233,7 @@ pub fn compose_fit(window: WebviewWindow, height: f64) {
 
 /// Sessions ranked like a click, so the first is the default target, then Ask
 /// Codex when the Codex CLI is here, then a new session. `kind` picks the
-/// colour of the status dot.
+/// colour of the status dot; `queue` says the session can take a task queue.
 #[tauri::command]
 pub fn compose_targets(app: AppHandle) -> Value {
     // A stuck session gets the colour of one that needs you.
@@ -247,7 +249,8 @@ pub fn compose_targets(app: AppHandle) -> Value {
         .iter()
         .map(|s| {
             let kind = KINDS[usize::from(s.category()).min(5)];
-            json!({"id": s.session_id, "label": s.label(), "status": s.status_word(t), "kind": kind})
+            let queue = s.agent == Agent::Claude;
+            json!({"id": s.session_id, "label": s.label(), "status": s.status_word(t), "kind": kind, "queue": queue})
         })
         .collect();
     if codex && !list.is_empty() {
@@ -262,10 +265,7 @@ pub fn compose_targets(app: AppHandle) -> Value {
 #[tauri::command]
 pub async fn compose_send(app: AppHandle, target: String, text: String) -> Result<(), String> {
     let t = texts::get();
-    let text = outbox::clean(&text).map_err(|e| match e {
-        outbox::TextError::Empty => t.message_empty.to_string(),
-        outbox::TextError::TooLong => t.message_too_long.to_string(),
-    })?;
+    let text = clean(&text)?;
     if let Some(done) = quick::run(&text) {
         show_note(&app, format!("{} \u{b7} {done}", t.opened));
         return Ok(());
@@ -280,6 +280,69 @@ pub async fn compose_send(app: AppHandle, target: String, text: String) -> Resul
         return Err(format!("unknown target {target:?}"));
     }
     deliver(&app, &target, text, false)
+}
+
+/// The text to send or queue, or why not, in words.
+fn clean(text: &str) -> Result<String, String> {
+    let t = texts::get();
+    outbox::clean(text).map_err(|e| match e {
+        outbox::TextError::Empty => t.message_empty.to_string(),
+        outbox::TextError::TooLong => t.message_too_long.to_string(),
+    })
+}
+
+/// The queue of session `target` for the compose window, or `null`.
+#[tauri::command]
+pub fn compose_queue(app: AppHandle, target: String) -> Value {
+    json!(core(&app).lock().queues.view(&target, texts::get()))
+}
+
+/// Adds `text` to the queue of session `target`; it goes once the session is
+/// free. Only a Claude session whose mod polls takes a queue. Returns the queue.
+#[tauri::command]
+pub async fn queue_add(app: AppHandle, target: String, text: String) -> Result<Value, String> {
+    let t = texts::get();
+    let text = clean(&text)?;
+    {
+        let shared = core(&app);
+        let mut c = shared.lock();
+        let now = now_ms();
+        let agent = c.sessions.get(&target).map(|s| s.agent).ok_or(t.session_gone)?;
+        if agent != Agent::Claude {
+            return Err(t.queue_claude_only.into());
+        }
+        if !c.outbox.alive(&target, now) {
+            return Err(t.queue_no_link.into());
+        }
+        c.queues.add(&target, text, now).map_err(|_| t.queue_full)?;
+    }
+    // When the session is idle, the task goes now.
+    refresh(&app);
+    Ok(compose_queue(app, target))
+}
+
+/// Removes task `id` from the queue of `target`, if it has not gone yet.
+#[tauri::command]
+pub async fn queue_remove(app: AppHandle, target: String, id: u64) -> Value {
+    core(&app).lock().queues.remove(&target, id);
+    refresh(&app);
+    compose_queue(app, target)
+}
+
+/// A paused queue goes on.
+#[tauri::command]
+pub async fn queue_resume(app: AppHandle, target: String) -> Value {
+    core(&app).lock().queues.resume(&target, now_ms());
+    refresh(&app);
+    compose_queue(app, target)
+}
+
+/// Removes the tasks of `target` that have not gone yet.
+#[tauri::command]
+pub async fn queue_clear(app: AppHandle, target: String) -> Value {
+    core(&app).lock().queues.clear(&target);
+    refresh(&app);
+    compose_queue(app, target)
 }
 
 /// Starts a new Code session for `text`. Where mods run (one polled lately) the

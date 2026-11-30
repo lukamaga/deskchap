@@ -50,6 +50,11 @@ jobs:
         working-directory: app
         run: npm ci
 
+      # The hover pill's place near the screen edges (app/src/pill.js).
+      - name: Pet window tests
+        working-directory: .
+        run: node --test tests/app/pill.test.mjs
+
       - name: cargo fmt
         run: cargo fmt --check
 

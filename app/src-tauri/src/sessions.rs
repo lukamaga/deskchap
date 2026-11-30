@@ -68,6 +68,13 @@ pub struct Session {
     pub started_at: Option<i64>,
     pub registry_status: Option<Status>,
     pub hook_status: Option<Status>,
+    /// When the registry status last changed (its `statusUpdatedAt`, else when
+    /// it was read), ms since epoch.
+    #[serde(skip)]
+    pub registry_at: i64,
+    /// When a hook last set the hook status, ms since epoch.
+    #[serde(skip)]
+    pub hook_at: i64,
     /// When the effective status last changed (ms since epoch).
     pub status_since: i64,
     pub updated_at: i64,
@@ -146,6 +153,7 @@ impl Session {
     fn set_hook_status(&mut self, st: Status, now: i64) {
         let before = self.status();
         self.hook_status = Some(st);
+        self.hook_at = now;
         if self.status() != before {
             self.status_since = now;
         }
@@ -460,12 +468,16 @@ impl Sessions {
             s.entrypoint = e.entrypoint.or(s.entrypoint.take());
             s.host_session_id = e.host_session_id.or(s.host_session_id.take());
             s.started_at = e.started_at.or(s.started_at);
+            let reg_before = s.registry_status;
             s.registry_status = e.status;
             if let Some(u) = e.updated_at {
                 s.updated_at = s.updated_at.max(u);
             }
             let after = s.status();
             let reg_since = e.status_updated_at.filter(|_| e.status.is_some());
+            if is_new || e.status != reg_before {
+                s.registry_at = reg_since.unwrap_or(now);
+            }
             if is_new || after != before {
                 s.status_since = reg_since.unwrap_or(now);
             }

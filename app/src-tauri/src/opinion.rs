@@ -47,10 +47,9 @@ pub fn start(app: &AppHandle) {
     });
 }
 
-fn send(job: Job) {
-    if let Some(tx) = JOBS.get() {
-        let _ = tx.lock().unwrap_or_else(|e| e.into_inner()).send(job);
-    }
+/// Hands `job` to the git worker. False when there is no worker.
+fn send(job: Job) -> bool {
+    JOBS.get().is_some_and(|tx| tx.lock().unwrap_or_else(|e| e.into_inner()).send(job).is_ok())
 }
 
 /// A hook event was applied to the session table: starts or ends a round.
@@ -66,7 +65,12 @@ pub fn on_hook(c: &mut Core, hook: &Value, now: i64) {
     };
     let (Some(round), Some(folder)) = (round, s.cwd.clone()) else { return };
     let (id, folder) = (id.to_string(), PathBuf::from(folder));
-    send(if first { Job::Before { id, round, folder } } else { Job::After { id, round, folder } });
+    if first {
+        send(Job::Before { id, round, folder });
+    } else if send(Job::After { id, round, folder }) {
+        // A task queue waits for this (`queue::look`).
+        s.review.preparing = s.review.preparing.saturating_add(1);
+    }
 }
 
 fn work(app: &AppHandle, job: Job) -> Result<(), String> {
@@ -82,7 +86,14 @@ fn work(app: &AppHandle, job: Job) -> Result<(), String> {
             }
             Ok(())
         }
-        Job::After { id, round, folder } => after(app, &id, round, &folder),
+        Job::After { id, round, folder } => {
+            let done = after(app, &id, round, &folder);
+            // Set up, or nothing to review: the session's task queue may go on.
+            if let Some(s) = core(app).lock().sessions.get_mut(&id) {
+                s.review.preparing = s.review.preparing.saturating_sub(1);
+            }
+            done
+        }
     }
 }
 

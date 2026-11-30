@@ -78,13 +78,15 @@ body {
   }
 }
 
-/* Hover pill under the pet: Write and Speak, like the Codex pet. main.js sets `top`
-   and shows it while the cursor is over the pet or the pill. */
+/* Hover pill under the pet: Write and Speak, like the Codex pet. main.js sets `left`
+   and `top` (pill.js: under the pet, or above it at the bottom of the screen, and
+   inside the work area at the sides) and shows it while the cursor is over the pet
+   or the pill. It slides when its place changes, and fades across the pet. */
 #bar {
+  --settle: cubic-bezier(0.22, 1, 0.36, 1);
   position: absolute;
   top: 0;
-  left: 50%;
-  transform: translateX(-50%);
+  left: 0;
   display: flex;
   align-items: center;
   box-sizing: border-box;
@@ -95,7 +97,24 @@ body {
   color: rgba(255, 255, 255, 0.9);
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.24);
   animation: bar-in 120ms ease-out;
-  transition: opacity 120ms ease-out;
+  transition:
+    opacity 120ms ease-out,
+    left 220ms var(--settle),
+    top 220ms var(--settle);
+}
+
+/* Moving across the pet: out where it is, then in at the new place with a drift. */
+#bar.swap {
+  opacity: 0;
+  transition: opacity 100ms ease-out;
+}
+
+#bar.drift-up {
+  animation: bar-drift-up 200ms var(--settle);
+}
+
+#bar.drift-down {
+  animation: bar-drift-down 200ms var(--settle);
 }
 
 #bar[hidden] {
@@ -168,7 +187,21 @@ body {
 @keyframes bar-in {
   from {
     opacity: 0;
-    transform: translateX(-50%) translateY(2px);
+    transform: translateY(2px);
+  }
+}
+
+@keyframes bar-drift-up {
+  from {
+    opacity: 0;
+    transform: translateY(7px);
+  }
+}
+
+@keyframes bar-drift-down {
+  from {
+    opacity: 0;
+    transform: translateY(-7px);
   }
 }
 

@@ -103,6 +103,21 @@ pub struct Texts {
     pub no_claude: &'static str,
     pub no_folder: &'static str,
     pub still_asking: &'static str,
+    /// Queue bubbles: "Queue 2/3 · label", "3 queued · label", "Queue paused · label".
+    pub queue: &'static str,
+    pub queued: &'static str,
+    pub queue_paused: &'static str,
+    /// Why a queue paused, next to "Paused" in the compose window.
+    pub pause_failed: &'static str,
+    pub pause_waiting: &'static str,
+    pub pause_your_prompt: &'static str,
+    pub pause_not_started: &'static str,
+    pub pause_interrupted: &'static str,
+    /// Errors when a task cannot be queued.
+    pub queue_full: &'static str,
+    pub session_gone: &'static str,
+    pub queue_claude_only: &'static str,
+    pub queue_no_link: &'static str,
 }
 
 pub const EN: Texts = Texts {
@@ -206,6 +221,18 @@ pub const EN: Texts = Texts {
     no_claude: "Claude Code not found.",
     no_folder: "No session folder to ask in.",
     still_asking: "Codex is still answering.",
+    queue: "Queue",
+    queued: "queued",
+    queue_paused: "Queue paused",
+    pause_failed: "A task failed",
+    pause_waiting: "Claude needs you",
+    pause_your_prompt: "You sent a prompt",
+    pause_not_started: "A task did not start",
+    pause_interrupted: "A task was stopped",
+    queue_full: "A queue holds 20 tasks at most",
+    session_gone: "That session has ended",
+    queue_claude_only: "Only Claude Code sessions take a queue",
+    queue_no_link: "This session needs Claude Code 2.1.287 or later for a queue",
 };
 
 /// The texts the app shows.
