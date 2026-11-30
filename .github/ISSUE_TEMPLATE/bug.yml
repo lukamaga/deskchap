@@ -51,7 +51,7 @@ body:
     attributes:
       label: Deskchap version
       description: From the release you downloaded, or from `claude plugin list`.
-      placeholder: 1.1.1
+      placeholder: 1.1.0
   - type: textarea
     id: logs
     attributes:

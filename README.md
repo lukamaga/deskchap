@@ -353,7 +353,7 @@ To report a vulnerability, see [SECURITY.md](SECURITY.md).
 
    ```sh
    curl http://127.0.0.1:47823/health
-   # {"name":"deskchap","version":"1.1.1"}
+   # {"name":"deskchap","version":"1.1.0"}
    ```
 
    No answer: start a new Claude Code session, or start Deskchap by hand.
