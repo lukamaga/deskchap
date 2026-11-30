@@ -17,6 +17,8 @@
   Optional extras: a watchdog for stuck or failed sessions, and Claude and Codex reviewing each other's work.
 </p>
 
+> **Looking for testers.** This is the first public version, and so far it has been tried only on a Mac. If you use Windows, or just tried Deskchap anywhere, please tell me how it went in [Discussions](https://github.com/lukamaga/deskchap/discussions/1).
+
 <p align="center">
   <a href="#what-it-can-do">What it can do</a> ·
   <a href="#quick-start">Quick start</a> ·
